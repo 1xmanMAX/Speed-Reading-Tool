@@ -47,7 +47,8 @@ enum QuickRead {
         #[serde(rename = "dataUrl")]
         data_url: String,
     },
-    /// Documento enviado por PixPin (`lecturaveloz://pixpin/abrir?...`).
+    /// Documento enviado por PixPin (`lecturaveloz://pixpin/abrir?...`) o por PinDesk
+    /// (`lecturaveloz://pindesk/abrir?...`, el nombre nuevo desde el 1-nov-2026).
     Pixpin {
         url: String,
     },
@@ -253,9 +254,26 @@ struct PixpinProgress {
     frac: f64,
     fraccion: f64,
     t: u64,
+    /// Quién mandó el documento: `pindesk` (el anfitrión nuevo) o `pixpin` (el de
+    /// antes, o nada si el libro se abrió antes de saberlo).
+    #[serde(default)]
+    origen: Option<String>,
 }
 
-/// Escritorio: abre `pixpinmax://lectura-veloz?...` para que PixPin actualice su
+/// El enlace al que se devuelve el punto en escritorio: `pindesk://` si el
+/// documento llegó con el anfitrión nuevo (un PC que ya es PinDesk), y el
+/// `pixpinmax://` de siempre si llegó con el de antes (un PC sin actualizar no
+/// conoce `pindesk:`; el nuevo entiende los dos).
+#[allow(dead_code)] // solo se usa en escritorio
+fn enlace_de_vuelta(origen: Option<&str>) -> &'static str {
+    match origen {
+        Some("pindesk") => "pindesk://lectura-veloz",
+        _ => "pixpinmax://lectura-veloz",
+    }
+}
+
+/// Escritorio: abre `pindesk://lectura-veloz?...` (o `pixpinmax://`, ver
+/// [`enlace_de_vuelta`]) para que PixPin actualice su
 /// marcador en segundo plano (sin pasar al frente).
 #[tauri::command]
 fn pixpin_sync<R: Runtime>(app: AppHandle<R>, progress: PixpinProgress) -> Result<(), String> {
@@ -263,7 +281,8 @@ fn pixpin_sync<R: Runtime>(app: AppHandle<R>, progress: PixpinProgress) -> Resul
     {
         use tauri_plugin_opener::OpenerExt;
         let clamp = |v: f64| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-        let mut url = Url::parse("pixpinmax://lectura-veloz").map_err(|e| e.to_string())?;
+        let mut url =
+            Url::parse(enlace_de_vuelta(progress.origen.as_deref())).map_err(|e| e.to_string())?;
         {
             let mut q = url.query_pairs_mut();
             q.append_pair("v", "1")
@@ -460,8 +479,9 @@ fn handle_urls<R: Runtime>(app: &AppHandle<R>, urls: Vec<Url>) {
         // `lecturaveloz://clipboard`, `lecturaveloz://read`, `lecturaveloz:` …
         match url.host_str().unwrap_or("") {
             "" | "clipboard" | "read" => quick_read_waiting(app),
-            // `lecturaveloz://pixpin/abrir?...` → documento enviado por PixPin
-            "pixpin" => deliver_pixpin(app, &url),
+            // `lecturaveloz://pindesk/abrir?...` (PinDesk, desde el 1-nov-2026) o
+            // `lecturaveloz://pixpin/abrir?...` (el de antes) → documento enviado por PixPin
+            "pindesk" | "pixpin" => deliver_pixpin(app, &url),
             // `lecturaveloz://control/<orden>` → controla el lector sin robar el foco
             // (pensado para scripts de PixPin, AutoHotkey, accesos directos…).
             "control" => {

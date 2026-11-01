@@ -76,6 +76,13 @@
           ],
           "host": "pixpin",
           "appLink": false
+        },
+        {
+          "scheme": [
+            "lecturaveloz"
+          ],
+          "host": "pindesk",
+          "appLink": false
         }
       ]
     }

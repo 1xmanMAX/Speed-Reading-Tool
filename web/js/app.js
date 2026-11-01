@@ -3120,7 +3120,8 @@
 
     /* =====================================================
        Integración con PixPin Pro (Android y Windows)
-       PixPin abre `lecturaveloz://pixpin/abrir?...` con el documento y la posición de
+       PixPin abre `lecturaveloz://pixpin/abrir?...` (PinDesk, desde el 1-nov-2026,
+       `lecturaveloz://pindesk/abrir?...`: se aceptan los dos) con el documento y la posición de
        su marcador verde 🟢; Lectura Veloz continúa desde ahí y le devuelve el progreso.
        Gana siempre la posición más reciente (campo `t` frente a `progressAt`).
        ===================================================== */
@@ -3133,6 +3134,9 @@
         if (!doc) return null;
         return {
             doc,
+            // Quién lo mandó: `pindesk` (el anfitrión nuevo) o `pixpin` (el de antes). En escritorio
+            // decide a qué enlace se devuelve el punto (`pindesk://` o `pixpinmax://`).
+            origen: (u.hostname || u.host || '').toLowerCase() === 'pindesk' ? 'pindesk' : 'pixpin',
             nombre: (q.get('nombre') || 'Documento de PixPin').slice(0, 200),
             ruta: q.get('ruta') || '',
             uri: q.get('uri') || '',
@@ -3240,7 +3244,7 @@
         const core = window.__TAURI__.core;
         const req = IS_MOBILE_APP
             ? core.invoke('plugin:lv-tts|notify_pixpin', payload)
-            : core.invoke('pixpin_sync', { progress: Object.assign({ ruta: b.pixpin.ruta || null }, payload) });
+            : core.invoke('pixpin_sync', { progress: Object.assign({ ruta: b.pixpin.ruta || null, origen: b.pixpin.origen || null }, payload) });
         req.catch((err) => console.warn('Lectura Veloz → PixPin: no se pudo devolver el punto:', errText(err)));
         b.pixpin.syncedAt = now;
         S.books.patch(b.id, { pixpin: b.pixpin }).catch(() => {});
@@ -3294,7 +3298,7 @@
             }
         }
         book.pixpin = Object.assign({}, book.pixpin || {}, {
-            doc: p.doc, nombre: p.nombre, ruta: p.ruta, uri: p.uri, tipo: p.tipo,
+            doc: p.doc, nombre: p.nombre, ruta: p.ruta, uri: p.uri, tipo: p.tipo, origen: p.origen,
             paginas: p.paginas || (book.pixpin && book.pixpin.paginas) || 0,
         });
         book.tags = [...new Set([...(book.tags || []), 'PixPin'])];

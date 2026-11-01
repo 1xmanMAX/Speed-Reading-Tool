@@ -569,6 +569,20 @@ async function openSample(page) {
         await pp.waitForTimeout(800);
         check('PixPin: si el marcador de PixPin es más antiguo, gana Lectura Veloz', (await pp.evaluate(() => LV.app.state.pos)) === lvPos);
         check('PixPin: no duplica el libro al reabrirlo', (await pp.evaluate(async () => (await LV.storage.books.all()).length)) === 1);
+        check('PixPin: lo que llegó por lecturaveloz://pixpin vuelve a pixpinmax:// (PC sin actualizar)', lastSync.origen === 'pixpin', lastSync);
+        // PinDesk (1-nov-2026): el anfitrión nuevo abre igual y el punto vuelve a pindesk://.
+        const linkPD = 'lecturaveloz://pindesk/abrir?v=1&doc=pd0001&ruta=' + encodeURIComponent('C:\\Docs\\Otro.pdf') + '&nombre=Otro.pdf&tipo=pdf&pagina=0&frac=0&fraccion=0.5&paginas=3&t=' + Date.now();
+        await pp.evaluate((u) => window.__ev['pixpin-open']({ payload: u }), linkPD);
+        await pp.waitForFunction(() => LV.app.state.book && LV.app.state.book.pixpin && LV.app.state.book.pixpin.doc === 'pd0001', null, { timeout: 30000 });
+        await pp.waitForTimeout(500);
+        await pp.evaluate(() => { LV.app.play(); });
+        await pp.waitForTimeout(800);
+        await pp.evaluate(() => LV.app.pause());
+        await pp.waitForTimeout(300);
+        const syncPD = await pp.evaluate(() => window.__calls.filter((c) => c[0] === 'pixpin_sync').map((c) => c[1].progress).filter((x) => x.doc === 'pd0001'));
+        const lastPD = syncPD[syncPD.length - 1] || {};
+        check('PinDesk: lecturaveloz://pindesk/abrir abre el documento', (await pp.evaluate(() => LV.app.state.book.source)) === 'PixPin');
+        check('PinDesk: el punto vuelve con origen «pindesk» (pindesk://lectura-veloz)', lastPD.origen === 'pindesk', lastPD);
         await pp.click('#reader-back');
         await pp.waitForTimeout(400);
         await pp.screenshot({ path: path.join(OUT, '50-pixpin-biblioteca.png') });

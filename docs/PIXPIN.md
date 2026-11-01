@@ -32,8 +32,12 @@ Si usas **PixPin Pro** (las versiones de Android y Windows de tu repositorio), l
 
 | Dirección | Android | Windows |
 |---|---|---|
-| PixPin → Lectura Veloz | `lecturaveloz://pixpin/abrir?...` con el documento compartido (`content://`) | `lecturaveloz://pixpin/abrir?...` con la ruta del archivo |
-| Lectura Veloz → PixPin | aviso `com.forge.pixpin.LECTURA_VELOZ` en segundo plano | enlace `pixpinmax://lectura-veloz?...` (sin traer ventanas al frente) |
+| PixPin → Lectura Veloz | `lecturaveloz://pindesk/abrir?...` (o el de antes, `lecturaveloz://pixpin/abrir?...`) con el documento compartido (`content://`) | `lecturaveloz://pindesk/abrir?...` (o `lecturaveloz://pixpin/abrir?...`) con la ruta del archivo |
+| Lectura Veloz → PixPin | aviso `com.forge.pixpin.LECTURA_VELOZ` en segundo plano | enlace `pindesk://lectura-veloz?...` si llegó por `lecturaveloz://pindesk`, o `pixpinmax://lectura-veloz?...` si llegó por el de antes (sin traer ventanas al frente) |
+
+> **PinDesk (1-nov-2026).** PixPin pasó a llamarse PinDesk y su enlace es `lecturaveloz://pindesk/abrir`.
+> Lectura Veloz acepta los dos anfitriones (en Android, un filtro para cada uno) y devuelve el punto
+> al esquema de quien lo mandó: un PC sin actualizar no conoce `pindesk:`.
 
 **Parámetros:**
 - `doc`: identificador estable del documento en PixPin.
