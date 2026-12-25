@@ -55,13 +55,25 @@ viva() {
   kill -0 "$PID" 2>/dev/null || { echo "::error::$TIPO: la app se ha cerrado sola ($1)."; exit 1; }
 }
 captura() { xcrun simctl io "$UDID" screenshot "$REG-$1.png" >/dev/null; }
+# simctl se rinde a los 10 s si el simulador va lento (código 60): se reintenta. Que el enlace
+# llegue se comprueba después, en el registro de la app.
+abrir() {
+  local n
+  for n in 1 2 3; do
+    xcrun simctl openurl "$UDID" "$1" && return 0
+    echo "$TIPO: simctl no pudo abrir el enlace (intento $n)."
+    sleep 10
+    [ "$(enlaces)" -le "$2" ] || return 0   # llegó aunque simctl no esperase
+  done
+  echo "::error::$TIPO: el simulador no abre enlaces."; exit 1
+}
 enlaces() { cat "$REG"-*.log 2>/dev/null | grep -c 'enlace recibido: lecturaveloz' || true; }
 
 lanzar inicio
 for _ in $(seq 10); do sleep 2; viva "al arrancar"; done
 captura 1-inicio
 
-xcrun simctl openurl "$UDID" 'lecturaveloz://read?text=Prueba%20de%20lectura%20veloz%3A%20el%20ni%C3%B1o%20ley%C3%B3%20cien%20p%C3%A1ginas.'
+abrir 'lecturaveloz://read?text=Prueba%20de%20lectura%20veloz%3A%20el%20ni%C3%B1o%20ley%C3%B3%20cien%20p%C3%A1ginas.' 0
 for _ in $(seq 5); do sleep 2; viva "al abrir un enlace"; done
 captura 2-enlace
 [ "$(enlaces)" -gt 0 ] || { echo "::error::$TIPO: el enlace no ha llegado a la app; mira la captura 2-enlace."; exit 1; }
@@ -70,8 +82,9 @@ captura 2-enlace
 xcrun simctl terminate "$UDID" "$ID" || true
 sleep 2
 ANTES=$(enlaces)
-xcrun simctl openurl "$UDID" 'lecturaveloz://read?text=Arranque%20desde%20un%20enlace.'
-sleep 15
+abrir 'lecturaveloz://read?text=Arranque%20desde%20un%20enlace.' "$ANTES"
+for _ in $(seq 20); do sleep 2; [ "$(enlaces)" -le "$ANTES" ] || break; done
+sleep 5
 captura 3-enlace-en-frio
 grep -q "$ID" <<< "$(xcrun simctl spawn "$UDID" launchctl list)" \
   || { echo "::error::$TIPO: la app no sigue abierta tras arrancar desde un enlace."; exit 1; }
