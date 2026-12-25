@@ -9,6 +9,9 @@
     const $ = (sel, root = document) => root.querySelector(sel);
     const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
     const esc = T.escapeHtml;
+    // iOS = iPhone o iPad (app o navegador); IOS_APP = dentro de la app. Detección en storage.js
+    const IOS = LV.platform.ios;
+    const IOS_APP = LV.platform.iosApp;
 
     /* =====================================================
        Modos de lectura
@@ -236,6 +239,16 @@
         };
     }
 
+    /** Pregunta con dos botones. No se usa confirm(): la app de iOS (WKWebView) no lo muestra y responde «no». */
+    function askConfirm(msg, okText) {
+        const d = $('#modal-confirm');
+        $('#confirm-msg').textContent = msg;
+        $('#confirm-ok').textContent = okText;
+        d.returnValue = '';
+        d.showModal();
+        return new Promise((resolve) => d.addEventListener('close', () => resolve(d.returnValue === 'ok'), { once: true }));
+    }
+
     /* =====================================================
        Ajustes y apariencia
        ===================================================== */
@@ -257,16 +270,17 @@
         syncSystemBars(bg);
     }
 
-    /* App de Android: la barra de estado va encima de la página (de borde a borde).
-       La app nativa da su alto (--safe-top/--safe-bottom, ver styles.css) y aquí se
-       eligen iconos oscuros o claros según lo claro que sea el fondo del tema. */
+    /* Apps móviles: la barra de estado va encima de la página (de borde a borde) y aquí se
+       eligen iconos oscuros o claros según lo claro que sea el fondo del tema.
+       En Android la app nativa da además su alto (--safe-top/--safe-bottom, ver styles.css).
+       En iOS no se pide: env() ya lo da bien y se actualiza solo al girar. */
     let insetsAsked = false;
     function syncSystemBars(bg) {
         const core = window.__TAURI__ && window.__TAURI__.core;
-        if (!core || !/Android/i.test(navigator.userAgent)) return;
+        if (!core || !LV.platform.mobileApp) return;
         if (!insetsAsked) {
             insetsAsked = true;
-            core.invoke('plugin:lv-tts|insets').then((i) => {
+            if (!IOS_APP) core.invoke('plugin:lv-tts|insets').then((i) => {
                 const st = document.documentElement.style;
                 if (i && i.top > 0) st.setProperty('--safe-top', i.top + 'px');
                 if (i && i.bottom > 0) st.setProperty('--safe-bottom', i.bottom + 'px');
@@ -277,7 +291,8 @@
         }
         const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(bg || '');
         const light = !!m && (0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16)) > 150;
-        core.invoke('plugin:lv-tts|system_bars', { light }).catch(() => {});
+        // Con el tema «auto», iOS debe seguir al sistema: fijar claro u oscuro congelaría prefers-color-scheme
+        core.invoke('plugin:lv-tts|system_bars', IOS_APP ? { light, auto: settings.theme === 'auto' } : { light }).catch(() => {});
     }
 
     const FORMAT = {
@@ -444,8 +459,8 @@
             try { LV.speech.test(); } catch (err) { toast(err.message || 'No se pudo reproducir la voz.', { error: true }); }
         });
 
-        $('#clear-stats').addEventListener('click', () => {
-            if (!confirm('¿Borrar todas las estadísticas de lectura?')) return;
+        $('#clear-stats').addEventListener('click', async () => {
+            if (!(await askConfirm('¿Borrar todas las estadísticas de lectura?', 'Borrar'))) return;
             S.stats.clear();
             renderStats();
             renderHomeStats();
@@ -761,6 +776,7 @@
         });
     }
 
+    let voiceRetries = 0;
     async function populateVoices() {
         const sel = $('#voice-select');
         if (!LV.speech || !sel) return;
@@ -770,9 +786,14 @@
         const all = voices.filter((v) => v.provider === wanted);
         // Solo las mejores voces: neuronales / con IA (Microsoft «Natural», Azure, Google en línea…)
         const best = all.filter((v) => v.natural || v.provider === 'azure');
-        const list = best.length ? best : all;
+        let list = best.length ? best : all;
+        const isEs = (v) => /^es/i.test(v.lang);
+        // En iOS las buenas se descargan por idioma: si solo las hay en otro, no esconder las de español
+        if (IOS_APP && best.length && !best.some(isEs)) list = all.filter(isEs).concat(best);
         if (!list.length) {
-            sel.innerHTML = `<option value="">${wanted === 'azure' ? 'Añade tu clave de Azure para ver las voces' : 'No hay voces disponibles en este navegador'}</option>`;
+            // El motor nativo puede tardar en tener las voces al abrir la app
+            if (LV.speech.nativeTts && wanted === 'system' && voiceRetries++ < 4) setTimeout(populateVoices, 1500);
+            sel.innerHTML = `<option value="">${wanted === 'azure' ? 'Añade tu clave de Azure para ver las voces' : `No hay voces disponibles en este ${LV.platform.mobileApp ? 'dispositivo' : 'navegador'}`}</option>`;
             return;
         }
         const label = (v) => v.name + (v.natural ? ' ✦' : '');
@@ -789,6 +810,12 @@
             configureSpeech();
         }
         sel.value = settings.voiceId;
+        voiceRetries = 0;
+        if (IOS_APP && wanted === 'system') {
+            $('#voice-hint').textContent = (best.length ? '✦ Voces mejoradas o premium: son las que suenan más naturales. ' : 'Hay voces mucho más naturales y gratuitas: descarga una «mejorada» o «premium». ') +
+                `Para añadir voces, abre los Ajustes del ${/iPhone|iPod/.test(navigator.userAgent) ? 'iPhone' : 'iPad'} → Accesibilidad → Leer y hablar (o «Contenido leído») → Voces → Español. Al volver aparecerán aquí.`;
+            return;
+        }
         $('#voice-hint').textContent = best.length
             ? `✦ Solo se muestran las ${best.length} voces neuronales (con IA) de mejor calidad.`
             : 'Este dispositivo no tiene voces neuronales: se muestran las disponibles. Para voces con IA usa Microsoft Edge (voces «Natural»), activa Azure o, en Android, instala «Speech Services by Google».';
@@ -1339,6 +1366,15 @@
         el.mini.classList.toggle('is-playing', state.playing);
         if ('mediaSession' in navigator) navigator.mediaSession.playbackState = state.playing ? 'playing' : 'paused';
         hud.poke();
+        keepAwake(state.playing);
+    }
+
+    /** iOS: que la pantalla no se apague mientras se lee sin tocarla */
+    let awake = false;
+    function keepAwake(on) {
+        if (!IOS_APP || on === awake) return;
+        awake = on;
+        window.__TAURI__.core.invoke('plugin:lv-tts|keep_awake', { on }).catch(() => {});
     }
 
     /* --- Tarjeta de fin y test de comprensión --- */
@@ -1597,8 +1633,8 @@
         return starts && starts.length ? lowerBound(starts, pos) + 1 : 1;
     }
 
-    // La vista original de dentro de la app (pdf.js) es para PDF y solo en el navegador:
-    // en la app nativa los documentos se abren en PixPin (openInPixpin).
+    // La vista original de dentro de la app (pdf.js) es para PDF, en el navegador y en iOS (no hay
+    // PixPin); en las demás apps los documentos se abren en PixPin (openInPixpin).
     const canViewOriginal = (b) => !!(b && b.hasOriginal && (b.originalType || 'pdf') === 'pdf');
 
     async function openOriginal() {
@@ -1710,7 +1746,7 @@
         haptic(25);
     }
 
-    /** Vibración corta (motor nativo en la app de Android; Vibration API en el navegador) */
+    /** Vibración corta (motor nativo en las apps de Android e iOS; Vibration API en el navegador) */
     function haptic(ms = 18) {
         try {
             if (IS_MOBILE_APP && window.__TAURI__.core) {
@@ -1870,7 +1906,9 @@
             if (!sameVal(v, settings[info.key])) setSetting(info.key, v);
         };
 
+        const inOriginal = (e) => !!(e.target.closest && e.target.closest('.original-view')); // el visor de PDF tiene sus gestos
         const down = (e, forced) => {
+            if (inOriginal(e)) return;
             track(e);
             if (touches.size === 2 && !pinch && state.tok) { startPinch(); return; }
             if (pinch) return;
@@ -2009,6 +2047,7 @@
         });
         // Mantener pulsado: el sistema lo anuncia como «menú contextual» (y cancela el toque)
         [el.stage, ...$$('.gesture-edge')].forEach((t) => t.addEventListener('contextmenu', (e) => {
+            if (inOriginal(e)) return;
             e.preventDefault();
             if (g && g.axis) return;
             if (g) { clearTimeout(g.longTimer); g = null; }
@@ -2166,7 +2205,7 @@
     const MINI_W = 480;
     const MINI_H = 190;
 
-    const IS_MOBILE_APP = !!window.__TAURI__ && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const IS_MOBILE_APP = LV.platform.mobileApp;
     const TOUCH = IS_MOBILE_APP || (window.matchMedia && matchMedia('(pointer: coarse)').matches);
 
     function miniSupport() {
@@ -2490,13 +2529,16 @@
 
         // Clic en el escenario
         // En pantallas táctiles los toques los gestiona el controlador de gestos
-        el.rsvp.addEventListener('click', () => { if (!TOUCH) toggle(); });
-        el.peri.addEventListener('click', () => { if (!TOUCH) toggle(); });
+        // (salvo que el clic sea de ratón o trackpad, como en un iPad con teclado: los gestos no lo atienden)
+        let byMouse = false;
+        el.reader.addEventListener('pointerdown', (e) => { byMouse = e.pointerType === 'mouse'; }, { capture: true, passive: true });
+        el.rsvp.addEventListener('click', () => { if (!TOUCH || byMouse) toggle(); });
+        el.peri.addEventListener('click', () => { if (!TOUCH || byMouse) toggle(); });
         [el.page, el.scrollPage].forEach((p) => p.addEventListener('click', (e) => {
             const fig = e.target.closest('.fig');
             if (fig) { openLightbox(Number(fig.dataset.img)); return; }
             const w = e.target.closest('.w');
-            if (w && !TOUCH) seek(Number(w.dataset.i)); // en el móvil un toque es pausa/play (gestos)
+            if (w && (!TOUCH || byMouse)) seek(Number(w.dataset.i)); // en el móvil un toque es pausa/play (gestos)
         }));
 
         // Barra de progreso
@@ -2540,6 +2582,11 @@
                 if (state.playing) pause(true);
                 flushSession();
                 saveProgress(true);
+            } else if (LV.speech && LV.speech.nativeTts) {
+                // Al volver de los ajustes del sistema puede haber voces nuevas
+                LV.speech.refreshVoices();
+                voiceRetries = 0;
+                populateVoices();
             }
         });
         window.addEventListener('pagehide', () => { flushSession(); saveProgress(true); });
@@ -2741,7 +2788,7 @@
             if (del) {
                 e.stopPropagation();
                 const book = await S.books.get(del.dataset.delete);
-                if (!book || !confirm(`¿Eliminar «${book.title}» de la biblioteca?`)) return;
+                if (!book || !(await askConfirm(`¿Eliminar «${book.title}» de la biblioteca?`, 'Eliminar'))) return;
                 await S.books.remove(book.id);
                 if (state.book && state.book.id === book.id) { pause(false); state.book = null; state.tok = null; showHome(); }
                 renderLibrary();
@@ -2904,7 +2951,7 @@
     // la app de previsualizar; Lectura Veloz se queda con la lectura veloz. El archivo se
     // guarda tal cual al importarlo (originalOf) para poder mandarlo después.
     const NATIVE_APP = !!(window.__TAURI__ && window.__TAURI__.core);
-    const IS_ANDROID_APP = NATIVE_APP && /Android/i.test(navigator.userAgent);
+    const IS_ANDROID_APP = NATIVE_APP && LV.platform.android;
     if (NATIVE_APP) document.body.classList.add('app-native');
     const MAX_ORIGINAL = 200 * 1024 * 1024;
     const MIME_BY_EXT = {
@@ -2917,6 +2964,7 @@
         odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet',
         fb2: 'application/x-fictionbook+xml', mobi: 'application/x-mobipocket-ebook', azw3: 'application/vnd.amazon.ebook',
         png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp',
+        heic: 'image/heic', heif: 'image/heif', avif: 'image/avif', tif: 'image/tiff', tiff: 'image/tiff',
     };
     const extOf = (name) => (/\.([a-z0-9]{1,8})$/i.exec(name || '') || [])[1]?.toLowerCase() || '';
 
@@ -2937,30 +2985,35 @@
         if (!core) {
             // En el navegador no hay PixPin: el PDF se sigue viendo aquí.
             if (canViewOriginal(b)) return openOriginal();
+            if (IOS) { toast('Este documento no tiene vista original.', { duration: 1800 }); return; }
             toast('«Abrir en PixPin» funciona en la app de Lectura Veloz (Android y Windows).', { duration: 3500 });
             return;
         }
+        // iOS: los PDF, en el visor de la app (sigue la página que se lee); lo demás, en el del sistema
+        if (IOS_APP && canViewOriginal(b)) return openOriginal();
         if (state.playing) pause();
         saveProgress(true);
         const pdf = (b.originalType || (b.pixpin && b.pixpin.tipo)) === 'pdf';
         const pagina = pdf ? pageOfPos(state.pos) : 0;
-        const t = toast('Abriendo en PixPin…', { duration: 2500 });
+        const t = toast(IOS_APP ? 'Abriendo el documento…' : 'Abriendo en PixPin…', { duration: 2500 });
         try {
             // PixPin de escritorio mandó la ruta de su archivo: se abre ese mismo, con sus marcas.
-            if (!IS_ANDROID_APP && b.pixpin && b.pixpin.ruta) {
+            if (!IS_ANDROID_APP && !IOS_APP && b.pixpin && b.pixpin.ruta) {
                 await core.invoke('pixpin_open', { ruta: b.pixpin.ruta, pagina: pagina || null });
                 return;
             }
             if (!state.original && b.hasOriginal && state.assetsReady) await state.assetsReady;
             const orig = state.original && state.original.blob ? state.original : null;
-            const ext = orig ? (extOf(orig.name || b.originalName) || orig.type || 'pdf') : 'md';
+            const ext = orig ? (extOf(orig.name || b.originalName) || orig.type || 'pdf') : IOS_APP ? 'txt' : 'md';
             const name = orig && (orig.name || b.originalName) ? (orig.name || b.originalName)
                 : fileTitle(b) + '.' + (ext === 'archivo' ? 'bin' : ext);
             // Sin el archivo (texto pegado, libros de antes): el texto, como Markdown.
             const blob = orig ? orig.blob : new Blob([b.text.replace(/\uFFFC/g, '')], { type: 'text/markdown' });
             const bytes = new Uint8Array(await blob.arrayBuffer());
             const path = await core.invoke('pixpin_stage_file', bytes, { headers: { 'x-name': encodeURIComponent(name) } });
-            if (IS_ANDROID_APP) {
+            if (IOS_APP) {
+                await core.invoke('plugin:lv-tts|open_document', { path });
+            } else if (IS_ANDROID_APP) {
                 await core.invoke('plugin:lv-tts|open_in_pixpin', {
                     path, mime: MIME_BY_EXT[extOf(name)] || blob.type || 'application/octet-stream',
                     doc: (b.pixpin && b.pixpin.doc) || null, pagina,
@@ -2971,8 +3024,8 @@
         } catch (err) {
             if (t && t.close) t.close();
             const why = errText(err);
-            console.error('Abrir en PixPin:', why, err);
-            toast(why || 'No se pudo abrir en PixPin.', { error: true, duration: 6000 });
+            console.error('Abrir el original:', why, err);
+            toast(why || (IOS_APP ? 'No se pudo abrir el documento.' : 'No se pudo abrir en PixPin.'), { error: true, duration: 6000 });
         }
     }
 
@@ -2983,7 +3036,8 @@
         const imp = LV.importers;
         let opened = null;
         for (const file of list) {
-            const isImg = /^image\//.test(file.type);
+            // Sin tipo (algunas apps no lo dan, p. ej. con .heic), por la extensión
+            const isImg = /^image\//.test(file.type || MIME_BY_EXT[extOf(file.name)] || '');
             const t = toast(isImg ? 'Reconociendo texto de la imagen…' : `Importando «${file.name}»…`, { progress: true });
             try {
                 const res = isImg
@@ -3096,7 +3150,7 @@
             if (text && text.trim()) return addAndOpen({ title: titleFrom(text), text, source: 'portapapeles' });
             toast('El portapapeles está vacío. Copia un texto o una captura y vuelve a intentarlo.');
         } catch (err) {
-            toast('No se pudo acceder al portapapeles. Pulsa Ctrl+V para pegar.', { error: true });
+            toast('No se pudo acceder al portapapeles. ' + (IS_MOBILE_APP || IOS ? 'Usa «Pegar texto».' : 'Pulsa Ctrl+V para pegar.'), { error: true });
         }
     }
 
@@ -3171,6 +3225,9 @@
         }
     }
 
+    const toBytes = (buf) => (buf instanceof ArrayBuffer ? new Uint8Array(buf)
+        : ArrayBuffer.isView(buf) ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) : new Uint8Array(buf || []));
+
     async function pixpinBytes(p) {
         const core = window.__TAURI__.core;
         let path = p.ruta;
@@ -3184,7 +3241,7 @@
         }
         if (!path) throw new Error('PixPin no envió el documento (falta «uri» o «ruta» en el enlace).');
         const buf = await pixpinStep('No se pudo leer el documento copiado', () => core.invoke('pixpin_read_file', { path }));
-        const bytes = buf instanceof ArrayBuffer ? new Uint8Array(buf) : ArrayBuffer.isView(buf) ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) : new Uint8Array(buf || []);
+        const bytes = toBytes(buf);
         if (!bytes.length) throw new Error('El documento de PixPin llegó vacío.');
         return bytes;
     }
@@ -3228,7 +3285,7 @@
     let pixpinLastSent = 0;
     function syncPixpin(force) {
         const b = state.book;
-        if (!b || !b.pixpin || !window.__TAURI__ || !state.tok) return;
+        if (IOS || !b || !b.pixpin || !window.__TAURI__ || !state.tok) return; // en iOS no hay PixPin
         // Android: un aviso silencioso barato; Windows: un enlace que lanza un proceso breve
         const every = IS_MOBILE_APP ? 15000 : 60000;
         const now = Date.now();
@@ -3317,7 +3374,49 @@
         }
     }
 
-    /* --- Integración de escritorio (Tauri): atajo global y PixPin --- */
+    /* --- Archivos abiertos desde el sistema (iOS: Archivos, «Abrir en…», compartir) ---
+       Llegan de uno en uno, por el evento `open-files` o, al arrancar, por `quick_read_ready`; el
+       mismo puede venir por las dos vías y su copia se borra al leerla: cada ruta se lee una vez. */
+    const openQueue = [];
+    const openSeen = new Map(); // ruta → cuándo se terminó de leer (Infinity: en curso)
+    let openBusy = false;
+    async function openSystemFiles(files) {
+        for (const f of Array.isArray(files) ? files : []) {
+            if (!f || !f.path || Date.now() - (openSeen.get(f.path) || 0) < 3000) continue;
+            openSeen.set(f.path, Infinity);
+            openQueue.push(f);
+        }
+        if (openBusy || !openQueue.length) return;
+        openBusy = true;
+        try {
+            if (state.playing) pause(false);
+            closePanels();
+            $$('dialog[open]').forEach((d) => d.close('cancel'));
+            const training = $('#view-training');
+            if (!training.hidden) { LV.training.unmount(); training.hidden = true; showHome(); }
+            while (openQueue.length) {
+                const list = [];
+                for (const f of openQueue.splice(0)) {
+                    const name = f.name || f.path.split('/').pop() || 'Documento';
+                    try {
+                        const bytes = toBytes(await window.__TAURI__.core.invoke('pixpin_read_file', { path: f.path }));
+                        if (!bytes.length) throw new Error('está vacío');
+                        list.push(new File([bytes], name, { type: MIME_BY_EXT[extOf(name)] || '' }));
+                    } catch (err) {
+                        console.error('Abrir archivo:', errText(err), err);
+                        toast(`No se pudo abrir «${name}»: ${errText(err) || 'error desconocido'}`, { error: true, duration: 6000 });
+                    } finally {
+                        openSeen.set(f.path, Date.now());
+                    }
+                }
+                await importFiles(list);
+            }
+        } finally {
+            openBusy = false;
+        }
+    }
+
+    /* --- Integración nativa (Tauri): atajo global, PixPin y archivos abiertos --- */
     function bindNative() {
         const tauri = window.__TAURI__;
         if (!tauri || !tauri.event) return;
@@ -3346,12 +3445,14 @@
         (async () => {
             await tauri.event.listen('quick-read', (e) => readText(e.payload));
             await tauri.event.listen('quick-read-image', (e) => readImage(e.payload));
-            await tauri.event.listen('pixpin-open', (e) => openFromPixpin(String(e.payload || '')));
+            if (!IOS_APP) await tauri.event.listen('pixpin-open', (e) => openFromPixpin(String(e.payload || '')));
+            await tauri.event.listen('open-files', (e) => openSystemFiles(e.payload));
             try {
                 const p = await tauri.core.invoke('quick_read_ready');
                 if (p && p.type === 'text') readText(p.text);
                 else if (p && p.type === 'image') readImage(p.dataUrl);
-                else if (p && p.type === 'pixpin') openFromPixpin(p.url);
+                else if (p && p.type === 'pixpin' && !IOS_APP) openFromPixpin(p.url);
+                else if (p && p.type === 'files') openSystemFiles(p.files);
             } catch (e) { /* comando no disponible */ }
         })();
     }
@@ -3453,8 +3554,31 @@
     /* =====================================================
        Inicio
        ===================================================== */
+    /** Textos y detalles de iPhone, iPad y apps móviles */
+    function adaptPlatform() {
+        if (IS_MOBILE_APP || IOS) $('.dropzone-title').innerHTML = '<u>Toca para elegir un archivo</u>';
+        if (!IOS) return;
+        // En iOS no hay PixPin: el original se ve en la app o en el visor del sistema
+        $('#btn-original').title = 'Ver el documento original (O)';
+        $('#sheet-original').title = 'Ver el documento original';
+        $('#sheet-original span').textContent = 'Ver original';
+        $('#read-clipboard').title = 'Lee el texto o la captura que hayas copiado';
+        $$('#modal-shortcuts kbd').forEach((k) => { if (k.textContent === 'Ctrl') k.textContent = '⌘'; });
+        // El `accept` del selector se queda: sin él, iOS también ofrece grabar vídeo, que pide el
+        // micrófono y cerraría la app. Los formatos raros (.azw3, .fb2…) los declara Info.ios.plist.
+        // El pellizco lo gestiona la app (tamaño del texto, zoom del PDF): que no amplíe la página entera
+        document.addEventListener('gesturestart', (e) => e.preventDefault());
+        // Sin un oyente táctil, WebKit no aplica :active a los botones
+        document.addEventListener('touchstart', () => {}, { passive: true });
+        // Al cerrarse el teclado la página puede quedarse desplazada
+        document.addEventListener('focusout', () => setTimeout(() => {
+            if (!/^(input|textarea|select)$/i.test((document.activeElement || {}).tagName || '')) window.scrollTo(0, 0);
+        }, 60));
+    }
+
     async function init() {
         applyAppearance();
+        adaptPlatform();
         buildSettingsUI();
         syncSettingsUI();
         buildModeBar();

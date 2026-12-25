@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBuildCommand": "npm run ios:pre",
+    "beforeDevCommand": "npm run ios:pre"
+  },
+  "bundle": {
+    "iOS": {
+      "minimumSystemVersion": "16.4",
+      "template": "src-tauri/ios/project.yml"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "lecturaveloz"
+          ],
+          "appLink": false
+        }
+      ]
+    }
+  }
+}

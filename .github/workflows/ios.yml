@@ -1,0 +1,221 @@
+name: iOS
+
+# 1) «simulador»: compila sin firma, abre la app en un iPhone y un iPad simulados y guarda
+#    capturas, registros y la .app. No necesita ningún secreto.
+# 2) «testflight»: IPA firmada y subida a TestFlight. Solo a mano (Run workflow) o con una
+#    etiqueta v*, y solo si existen estos secretos (Settings → Secrets and variables → Actions):
+#
+#      APPLE_API_ISSUER         App Store Connect → Users and Access → Integrations: Issuer ID
+#      APPLE_API_KEY            Key ID de una clave con acceso Admin (firma automática en la nube)
+#      APPLE_API_KEY_P8_BASE64  el archivo .p8 de esa clave: base64 -i AuthKey_XXXX.p8
+#      APPLE_DEVELOPMENT_TEAM   Team ID (developer.apple.com/account → Membership details)
+#
+#    Antes de la primera subida, la app tiene que existir en App Store Connect con el
+#    identificador com.lecturaveloz.app. Más en docs/IOS.md.
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+    # (no se aplica a las etiquetas)
+    paths: &rutas
+      - "src-tauri/**"
+      - "web/**"
+      - "scripts/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths: *rutas
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: "Subir también a TestFlight (necesita los secretos de App Store Connect)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Un push a una rama con pull request lanza dos veces lo mismo: solo sigue la última.
+concurrency:
+  group: ios-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  simulador:
+    name: Simulador (iPhone y iPad, sin firma)
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      # Con el SDK de iOS 27 el sistema obliga a usar «escenas» y tao 0.37 pierde el enlace con el
+      # que se arranca la app. Mientras tanto, el Xcode 26 más nuevo del ejecutor.
+      - name: Elegir Xcode 26
+        run: &xcode |
+          actual=$(xcodebuild -version | sed -n 's/^Xcode \([0-9]*\).*/\1/p')
+          if [ "$actual" != 26 ]; then
+            xcode=$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -1)
+            if [ -n "$xcode" ]; then
+              # (la CLI no pasa DEVELOPER_DIR a xcodebuild)
+              sudo xcode-select -s "$xcode/Contents/Developer"
+            else
+              echo "::warning::No hay Xcode 26 en el ejecutor; se usa Xcode $actual."
+            fi
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          key: ios-sim
+
+      - name: Install CLI and bundled libraries
+        run: npm ci
+
+      - name: Init Xcode project
+        run: |
+          xcodebuild -version
+          npx tauri ios init --ci --skip-targets-install
+
+      # beforeBuildCommand (tauri.ios.conf.json) ejecuta antes «npm run ios:pre»: librerías e iconos
+      - name: Build for the simulator
+        run: npx tauri ios build --ci --debug --target aarch64-sim
+
+      - name: Revisar la .app
+        run: |
+          APP=$(find "$PWD/src-tauri/gen/apple/build/arm64-sim" -maxdepth 1 -name '*.app' | head -1)
+          [ -n "$APP" ] || { echo "::error::No se ha generado la .app."; exit 1; }
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          mkdir -p dist
+          ditto -c -k --keepParent "$APP" dist/LecturaVeloz-simulador.app.zip
+          node scripts/ios-comprobar.mjs "$APP"
+
+      - name: iPhone
+        run: scripts/ios-simulador.sh "$APP" iPhone dist/pruebas
+
+      - name: iPad
+        if: ${{ !cancelled() && env.APP != '' }}
+        run: scripts/ios-simulador.sh "$APP" iPad dist/pruebas
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: lectura-veloz-ios-simulador
+          path: dist/
+          if-no-files-found: warn
+
+  testflight:
+    name: IPA firmada y TestFlight
+    needs: simulador
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.testflight) || (github.event_name == 'push' && github.ref_type == 'tag') }}
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      # `secrets` no se puede usar en el `if` de un job: se mira aquí y se saltan los demás pasos
+      - name: Comprobar secretos
+        id: secretos
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+        run: |
+          faltan=
+          for s in APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8_BASE64 APPLE_DEVELOPMENT_TEAM; do
+            [ -n "${!s}" ] || faltan="$faltan $s"
+          done
+          if [ -n "$faltan" ]; then
+            echo "::warning::No se genera la IPA ni se sube a TestFlight: faltan los secretos$faltan (ver docs/IOS.md)."
+            echo "listo=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "listo=si" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secretos.outputs.listo == 'si'
+
+      - name: Elegir Xcode 26
+        if: steps.secretos.outputs.listo == 'si'
+        run: *xcode
+
+      - uses: actions/setup-node@v4
+        if: steps.secretos.outputs.listo == 'si'
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.secretos.outputs.listo == 'si'
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: swatinem/rust-cache@v2
+        if: steps.secretos.outputs.listo == 'si'
+        with:
+          workspaces: "./src-tauri -> target"
+          key: ios
+
+      - name: Install CLI and bundled libraries
+        if: steps.secretos.outputs.listo == 'si'
+        run: npm ci
+
+      - name: Init Xcode project
+        if: steps.secretos.outputs.listo == 'si'
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+        run: npx tauri ios init --ci --skip-targets-install
+
+      # Apple rechaza dos subidas con el mismo número: se usa el de la ejecución (1.0.0.N)
+      - name: Build signed IPA
+        if: steps.secretos.outputs.listo == 'si'
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/claves" dist
+          export APPLE_API_KEY_PATH="$RUNNER_TEMP/claves/AuthKey_$APPLE_API_KEY.p8"
+          printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$APPLE_API_KEY_PATH"
+          unset APPLE_API_KEY_P8_BASE64
+          npx tauri ios build --ci --target aarch64 --export-method app-store-connect \
+            --build-number "$GITHUB_RUN_NUMBER"
+          IPA=$(find src-tauri/gen/apple/build/arm64 -maxdepth 1 -name '*.ipa' | head -1)
+          [ -n "$IPA" ] || { echo "::error::No se ha generado la IPA."; exit 1; }
+          cp "$IPA" dist/LecturaVeloz.ipa
+
+      - name: Revisar la IPA
+        if: steps.secretos.outputs.listo == 'si'
+        run: |
+          unzip -q dist/LecturaVeloz.ipa -d "$RUNNER_TEMP/ipa"
+          node scripts/ios-comprobar.mjs "$(find "$RUNNER_TEMP/ipa/Payload" -maxdepth 1 -name '*.app' | head -1)"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.secretos.outputs.listo == 'si'
+        with:
+          name: lectura-veloz-ios-ipa
+          path: dist/LecturaVeloz.ipa
+          if-no-files-found: error
+
+      - name: Upload to TestFlight
+        if: steps.secretos.outputs.listo == 'si'
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_PRIVATE_KEYS_DIR: ${{ runner.temp }}/claves
+        run: |
+          xcrun altool --upload-app --type ios --file dist/LecturaVeloz.ipa \
+            --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
+
+      - name: Borrar la clave
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/claves"

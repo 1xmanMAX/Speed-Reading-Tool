@@ -3,6 +3,18 @@
  */
 window.LV = window.LV || {};
 
+/* Plataforma: única detección para toda la app (este es el primer script que se carga).
+ * El iPad se presenta como «Macintosh» (Safari y WKWebView piden la web de escritorio); se
+ * distingue de un Mac porque tiene pantalla táctil: ningún Mac da maxTouchPoints > 1. */
+LV.platform = (function () {
+    const ua = navigator.userAgent || '';
+    const native = !!window.__TAURI__;
+    const android = /Android/i.test(ua);
+    const ios = !android && (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1));
+    if (ios) document.documentElement.classList.add('ios');
+    return { ios, android, native, iosApp: native && ios, androidApp: native && android, mobileApp: native && (ios || android) };
+})();
+
 (function () {
     'use strict';
 

@@ -380,7 +380,7 @@
                 <button class="link-btn hide-touch" data-open="shortcuts"><svg><use href="#i-keyboard"/></svg> Atajos de teclado</button>
                 <button class="link-btn" id="reset-settings">Restablecer</button>
             </div>
-            <p class="fine">Todo se guarda en este dispositivo; nada se envía a ningún servidor. <a class="link-btn" href="legal.html">Privacidad, términos y licencias</a></p>
+            <p class="fine">Todo se guarda en este dispositivo. Solo si activas las voces de Microsoft Azure, el texto que se lee en voz alta se envía a Microsoft. <a class="link-btn" href="legal.html">Privacidad, términos y licencias</a></p>
         </div>
     </aside>
 
@@ -418,6 +418,7 @@
                     </select>
                 </label>
                 <div class="field" data-show-if="voiceProvider=azure">
+                    <p class="notice" id="azure-notice"><strong>El texto se envía a Microsoft.</strong> Con estas voces, el texto que se lee en voz alta sale de tu dispositivo para generar el audio. Al activarlas lo aceptas; para dejar de hacerlo, vuelve a «Voces del dispositivo».</p>
                     <span class="field-label">Clave de Azure Speech</span>
                     <input type="password" class="input" data-setting="azureKey" placeholder="Pega tu clave (se guarda solo aquí)" autocomplete="off">
                     <span class="field-label">Región</span>
@@ -466,6 +467,16 @@
             <div class="modal-foot">
                 <span class="fine" id="paste-count">0 palabras</span>
                 <button class="btn" value="ok" id="paste-ok">Empezar a leer</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog class="modal modal-confirm" id="modal-confirm" aria-labelledby="confirm-msg">
+        <form method="dialog" class="modal-inner">
+            <p id="confirm-msg"></p>
+            <div class="btn-row">
+                <button class="btn btn-ghost" value="cancel">Cancelar</button>
+                <button class="btn btn-danger" value="ok" id="confirm-ok">Eliminar</button>
             </div>
         </form>
     </dialog>

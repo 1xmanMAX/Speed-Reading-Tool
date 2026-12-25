@@ -15,6 +15,8 @@ Permite leer en voz alta con el motor de voz del sistema.
 - `allow-insets`
 - `allow-system-bars`
 - `allow-open-in-pixpin`
+- `allow-keep-awake`
+- `allow-open-document`
 
 ## Permission Table
 
@@ -80,6 +82,32 @@ Denies the insets command without any pre-configured scope.
 <tr>
 <td>
 
+`lv-tts:allow-keep-awake`
+
+</td>
+<td>
+
+Enables the keep_awake command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lv-tts:deny-keep-awake`
+
+</td>
+<td>
+
+Denies the keep_awake command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `lv-tts:allow-notify-pixpin`
 
 </td>
@@ -99,6 +127,32 @@ Enables the notify_pixpin command without any pre-configured scope.
 <td>
 
 Denies the notify_pixpin command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lv-tts:allow-open-document`
+
+</td>
+<td>
+
+Enables the open_document command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lv-tts:deny-open-document`
+
+</td>
+<td>
+
+Denies the open_document command without any pre-configured scope.
 
 </td>
 </tr>

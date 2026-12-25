@@ -319,6 +319,18 @@
           "markdownDescription": "Denies the insets command without any pre-configured scope."
         },
         {
+          "description": "Enables the keep_awake command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-keep-awake",
+          "markdownDescription": "Enables the keep_awake command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the keep_awake command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-keep-awake",
+          "markdownDescription": "Denies the keep_awake command without any pre-configured scope."
+        },
+        {
           "description": "Enables the notify_pixpin command without any pre-configured scope.",
           "type": "string",
           "const": "allow-notify-pixpin",
@@ -329,6 +341,18 @@
           "type": "string",
           "const": "deny-notify-pixpin",
           "markdownDescription": "Denies the notify_pixpin command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_document command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-document",
+          "markdownDescription": "Enables the open_document command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_document command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-document",
+          "markdownDescription": "Denies the open_document command without any pre-configured scope."
         },
         {
           "description": "Enables the open_in_pixpin command without any pre-configured scope.",
@@ -427,10 +451,10 @@
           "markdownDescription": "Denies the voices command without any pre-configured scope."
         },
         {
-          "description": "Permite leer en voz alta con el motor de voz del sistema.\n#### This default permission set includes:\n\n- `allow-speak`\n- `allow-stop`\n- `allow-voices`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-vibrate`\n- `allow-copy-uri`\n- `allow-notify-pixpin`\n- `allow-insets`\n- `allow-system-bars`\n- `allow-open-in-pixpin`",
+          "description": "Permite leer en voz alta con el motor de voz del sistema.\n#### This default permission set includes:\n\n- `allow-speak`\n- `allow-stop`\n- `allow-voices`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-vibrate`\n- `allow-copy-uri`\n- `allow-notify-pixpin`\n- `allow-insets`\n- `allow-system-bars`\n- `allow-open-in-pixpin`\n- `allow-keep-awake`\n- `allow-open-document`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Permite leer en voz alta con el motor de voz del sistema.\n#### This default permission set includes:\n\n- `allow-speak`\n- `allow-stop`\n- `allow-voices`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-vibrate`\n- `allow-copy-uri`\n- `allow-notify-pixpin`\n- `allow-insets`\n- `allow-system-bars`\n- `allow-open-in-pixpin`"
+          "markdownDescription": "Permite leer en voz alta con el motor de voz del sistema.\n#### This default permission set includes:\n\n- `allow-speak`\n- `allow-stop`\n- `allow-voices`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-vibrate`\n- `allow-copy-uri`\n- `allow-notify-pixpin`\n- `allow-insets`\n- `allow-system-bars`\n- `allow-open-in-pixpin`\n- `allow-keep-awake`\n- `allow-open-document`"
         }
       ]
     }

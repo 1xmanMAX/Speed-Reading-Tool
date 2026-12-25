@@ -683,6 +683,352 @@ async function openSample(page) {
         await actx.close();
     }
 
+    /* ------- iPhone y iPad (simulados: UA, pantalla táctil y plugin nativo con sus permisos) ------- */
+    const IOS_MOCK = ({ touchPoints, files, cold }) => {
+        Object.defineProperty(navigator, 'maxTouchPoints', { value: touchPoints, configurable: true });
+        const calls = window.__calls = [];
+        window.__ev = {};
+        window.__pixpin = [];
+        window.__pl = {};
+        const st = window.__ios = {
+            voices: [], openError: null, speaking: null,
+            read: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, Uint8Array.from(atob(v), (c) => c.charCodeAt(0))])),
+        };
+        const ALLOWED = ['speak', 'stop', 'voices', 'vibrate', 'register_listener', 'remove_listener', 'insets', 'system_bars', 'keep_awake', 'open_document'];
+        const fire = (ev, p) => (window.__pl[ev] || []).forEach((f) => f(p));
+        const speak = (a) => {
+            const me = st.speaking = { id: a.id };
+            const words = [...a.text.matchAll(/\S+/g)];
+            let i = 0;
+            const tick = () => {
+                if (st.speaking !== me) return; // cortado: el nativo no avisa del final
+                if (i < words.length) { fire('word', { id: a.id, start: words[i].index, end: words[i].index + words[i][0].length }); i++; setTimeout(tick, 60); }
+                else { st.speaking = null; fire('end', { id: a.id }); }
+            };
+            setTimeout(() => { fire('start', { id: a.id }); tick(); }, 20);
+        };
+        window.__TAURI__ = {
+            core: {
+                invoke: async (c, a, o) => {
+                    if (c === 'pixpin_stage_file') {
+                        const name = decodeURIComponent((o && o.headers && o.headers['x-name']) || '');
+                        calls.push([c, { name, size: a && a.byteLength }]);
+                        return '/var/mobile/Containers/Data/Application/X/Library/Caches/com.lecturaveloz.app/abrir-en-pixpin/' + name;
+                    }
+                    calls.push([c, JSON.parse(JSON.stringify(a || {}))]);
+                    if (/copy_uri|notify_pixpin|open_in_pixpin|pixpin_sync|pixpin_open/.test(c)) window.__pixpin.push(c);
+                    const m = /^plugin:lv-tts\|(.+)$/.exec(c);
+                    if (m && !ALLOWED.includes(m[1])) throw 'Command ' + c + ' not allowed by ACL';
+                    if (c === 'plugin:lv-tts|voices') return { voices: st.voices, engine: 'AVSpeechSynthesizer' };
+                    if (c === 'plugin:lv-tts|speak') speak(a);
+                    if (c === 'plugin:lv-tts|stop') st.speaking = null;
+                    if (c === 'plugin:lv-tts|insets') return { top: 0, right: 0, bottom: 0, left: 0 };
+                    if (c === 'plugin:lv-tts|open_document' && st.openError) throw st.openError;
+                    if (c === 'pixpin_read_file') {
+                        // Rust borra la copia al leerla: una segunda lectura falla
+                        const b = st.read[a.path];
+                        delete st.read[a.path];
+                        if (!b) throw 'No se encontró el documento (' + a.path + ')';
+                        return b.buffer.slice(0);
+                    }
+                    if (c === 'quick_read_ready') return cold ? { type: 'files', files: cold } : null;
+                    return null;
+                },
+                addPluginListener: async (p, ev, f) => { (window.__pl[ev] = window.__pl[ev] || []).push(f); return { unregister() {} }; },
+            },
+            event: {
+                listen: async (n, f) => {
+                    window.__ev[n] = f;
+                    if (n === 'open-files' && cold) setTimeout(() => f({ payload: cold }), 0); // en frío llega por las dos vías
+                    return () => {};
+                },
+            },
+        };
+    };
+    const b64 = (s) => Buffer.from(s).toString('base64');
+    const INBOX = '/private/var/mobile/Containers/Data/Application/X/Documents/Inbox/';
+    const IOS_DEVICES = [
+        { name: 'iPhone', w: 393, h: 852, top: 59, bottom: 34, side: 59, scheme: 'dark',
+            ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148' },
+        // El WKWebView del iPad se presenta como un Mac
+        { name: 'iPad', w: 820, h: 1180, top: 24, bottom: 20, side: 0, scheme: 'light',
+            ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)' },
+    ];
+    for (const [d, dev] of IOS_DEVICES.entries()) {
+        console.log(`\n${dev.name} (simulado, ${dev.w}×${dev.h})`);
+        const N = dev.name;
+        const ictx = await browser.newContext({ viewport: { width: dev.w, height: dev.h }, hasTouch: true, isMobile: true, colorScheme: dev.scheme, locale: 'es-ES', userAgent: dev.ua });
+        const ip = await ictx.newPage();
+        ip.on('pageerror', (e) => errors.push(`pageerror (${N}): ` + e.message));
+        const cdp = await ictx.newCDPSession(ip);
+        const safe = (land) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: land
+            ? { top: dev.side ? 0 : dev.top, bottom: 21, left: dev.side, right: dev.side } : { top: dev.top, bottom: dev.bottom, left: 0, right: 0 } });
+        await safe(false);
+        const cshot = (n) => ip.screenshot({ path: path.join(OUT, `${60 + d * 20 + n[0]}-${N.toLowerCase()}-${n[1]}.png`) });
+        const cold = [{ path: INBOX + 'Nota fría.md', name: 'Nota fría.md' }];
+        await ip.addInitScript(IOS_MOCK, { touchPoints: 5, cold, files: {
+            [cold[0].path]: b64('# Nota fría\n\nEste documento se abrió con la app cerrada, desde Archivos.\n'),
+            [INBOX + 'Caliente.txt']: b64('Este documento llegó con la app abierta y se lee en el momento.'),
+            [INBOX + 'Otro.txt']: b64('Y este otro venía en la misma tanda, justo después del primero.'),
+            [INBOX + 'IMG_0042.HEIC']: fs.readFileSync(path.join(FIX, 'shot.png')).toString('base64'),
+        } });
+        const names = () => ip.evaluate(() => window.__calls.map((c) => c[0]));
+        const callsOf = (c) => ip.evaluate((c) => window.__calls.filter((x) => x[0] === c).map((x) => x[1]), c);
+        const libCount = () => ip.evaluate(async () => (await LV.storage.books.all()).length);
+        const clearCalls = () => ip.evaluate(() => { window.__calls.length = 0; });
+
+        // Arranque en frío con un archivo (evento y quick_read_ready a la vez)
+        await ip.goto(`http://localhost:${PORT}/`);
+        await ip.waitForFunction(() => window.LV && LV.app && LV.app.state.book, null, { timeout: 30000 });
+        await ip.waitForTimeout(700);
+        check(`${N}: se reconoce como app de iOS`, await ip.evaluate(() => LV.platform.iosApp && LV.platform.mobileApp && !LV.platform.android && document.body.classList.contains('mobile-app') && document.body.classList.contains('touch') && document.body.classList.contains('no-mini')));
+        const coldRes = { title: await ip.evaluate(() => LV.app.state.book.title), books: await libCount(), reads: (await callsOf('pixpin_read_file')).length, toasts: await ip.evaluate(() => document.querySelectorAll('.toast.is-error').length) };
+        check(`${N}: archivo abierto en frío, sin duplicar aunque llegue por las dos vías`, /Nota fría/.test(coldRes.title) && coldRes.books === 1 && coldRes.reads === 1 && coldRes.toasts === 0, coldRes);
+        await cshot([0, 'guia']);
+        await ip.tap('#coach-ok');
+
+        // Barras del sistema: {light, auto} y las env() intactas
+        const bars = async () => { const b = await callsOf('plugin:lv-tts|system_bars'); return b[b.length - 1]; };
+        const b1 = await bars();
+        await ip.evaluate(() => LV.app.setSetting('theme', 'sepia'));
+        const b2 = await bars();
+        await ip.evaluate(() => LV.app.setSetting('theme', 'midnight'));
+        const b3 = await bars();
+        await ip.evaluate(() => LV.app.setSetting('theme', 'auto'));
+        check(`${N}: barra de estado con {light, auto}`, b1.auto === true && b1.light === (dev.scheme === 'light') && b2.light === true && b2.auto === false && b3.light === false && b3.auto === false, [b1, b2, b3]);
+        const topOf = (s) => ip.evaluate((s) => Math.round(document.querySelector(s).getBoundingClientRect().top), s);
+        check(`${N}: los márgenes seguros son los de env()`, (await ip.evaluate(() => document.documentElement.style.getPropertyValue('--safe-top'))) === '' && (await topOf('#reader-back')) >= dev.top, await topOf('#reader-back'));
+
+        // Pantalla encendida solo mientras se lee
+        await clearCalls();
+        await ip.evaluate(() => { LV.app.setMode('focus'); LV.app.seek(0); LV.app.play(); });
+        await ip.waitForTimeout(500);
+        await ip.evaluate(() => LV.app.pause());
+        await ip.evaluate(() => LV.app.play());
+        await ip.waitForTimeout(200);
+        await ip.evaluate(() => document.querySelector('#reader-back').click());
+        await ip.waitForTimeout(300);
+        const awake = (await callsOf('plugin:lv-tts|keep_awake')).map((x) => x.on);
+        check(`${N}: la pantalla no se apaga mientras se lee (leer, pausar, leer, salir)`, JSON.stringify(awake) === '[true,false,true,false]', awake);
+        await cshot([1, 'inicio']);
+
+        // Textos: ni PixPin ni atajos de teclado que no existen
+        const texts = await ip.evaluate(() => {
+            const bad = [];
+            const w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+            while (w.nextNode()) {
+                const x = w.currentNode;
+                if (x.nodeType === 3) { if (!/^(SCRIPT|STYLE)$/.test(x.parentNode.tagName) && /pixpin/i.test(x.data)) bad.push(x.data.trim()); }
+                else ['title', 'aria-label', 'placeholder', 'alt'].forEach((a) => { if (/pixpin/i.test(x.getAttribute(a) || '')) bad.push(a + '=' + x.getAttribute(a)); });
+            }
+            return { bad, drop: document.querySelector('.dropzone-title').textContent, orig: document.querySelector('#sheet-original').textContent.trim(), accept: document.querySelector('#file-input').hasAttribute('accept') };
+        });
+        check(`${N}: ningún texto, título ni etiqueta menciona PixPin`, texts.bad.length === 0 && texts.orig === 'Ver original' && /Toca/.test(texts.drop) && texts.accept, texts);
+
+        // Voces: la lista vacía del arranque no se queda guardada; al volver de Ajustes aparecen las nuevas
+        const voicesUi = () => ip.evaluate(() => ({ opts: [...document.querySelectorAll('#voice-select option')].map((o) => o.textContent), sel: LV.app.settings.voiceId, hint: document.querySelector('#voice-hint').textContent }));
+        const back = () => ip.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await ip.evaluate(() => {
+            window.__ios.voices = [
+                { id: 'com.apple.eloquence.es-ES.Eddy', lang: 'es-ES', network: false, quality: 300, name: 'Eddy' },
+                { id: 'com.apple.voice.compact.es-MX.Paulina', lang: 'es-MX', network: false, quality: 300, name: 'Paulina' },
+                { id: 'com.apple.voice.compact.es-ES.Monica', lang: 'es-ES', network: false, quality: 300, name: 'Mónica' },
+                { id: 'com.apple.voice.enhanced.en-US.Ava', lang: 'en-US', network: false, quality: 400, name: 'Ava (Enhanced)' },
+            ];
+        });
+        await back();
+        await ip.waitForTimeout(200);
+        const v1 = await voicesUi();
+        check(`${N}: las voces aparecen al volver a la app y se elige una normal en español`, v1.opts.length === 4 && v1.sel === 'com.apple.voice.compact.es-ES.Monica' && v1.opts.some((o) => /^Mónica · Español/.test(o)), v1);
+        await ip.evaluate(() => {
+            window.__ios.voices.push({ id: 'com.apple.voice.enhanced.es-ES.Monica', lang: 'es-ES', network: false, quality: 400, name: 'Mónica (Enhanced)' },
+                { id: 'com.apple.voice.premium.es-ES.Marisol', lang: 'es-ES', network: false, quality: 500, name: 'Marisol (Premium)' });
+        });
+        await back();
+        await ip.waitForTimeout(200);
+        const v2 = await voicesUi();
+        check(`${N}: voces recién descargadas, con su calidad en el nombre`, v2.sel === 'com.apple.voice.premium.es-ES.Marisol' && v2.opts.some((o) => /^Mónica \(mejorada\) · Español.*✦/.test(o)) && v2.opts.some((o) => /^Marisol \(premium\) · /.test(o)), v2);
+        check(`${N}: explica dónde se descargan voces`, new RegExp(`Ajustes del ${N} → Accesibilidad → Leer y hablar.*Voces`).test(v2.hint), v2.hint);
+
+        // Leer en voz alta con el motor nativo: palabra a palabra y de una frase a la siguiente
+        await ip.tap('#load-sample');
+        await ip.waitForFunction(() => LV.app.state.tok && LV.app.state.book.source === 'ejemplo');
+        await clearCalls();
+        await ip.evaluate(() => { LV.app.setMode('listen'); LV.app.seek(0); LV.app.play(); });
+        await ip.waitForFunction(() => window.__calls.filter((c) => c[0] === 'plugin:lv-tts|speak').length >= 3, null, { timeout: 15000 }).catch(() => {});
+        await ip.waitForTimeout(400);
+        const spk = await callsOf('plugin:lv-tts|speak');
+        const spPos = (await state(ip)).pos;
+        await cshot([2, 'escuchar']);
+        await ip.evaluate(() => LV.app.pause());
+        const firstTwo = spk.slice(0, 2).map((s) => s.text.split(/\s+/).length).reduce((a, b) => a + b, 0);
+        check(`${N}: voz nativa: «end» pasa a la frase siguiente y «word» mueve el resaltado`, spk.length >= 3 && spPos >= firstTwo - 1 && spk[0].voice === 'com.apple.voice.premium.es-ES.Marisol' && spk[0].rate === 1, { n: spk.length, spPos, firstTwo });
+        check(`${N}: al pausar se para la voz`, (await ip.evaluate(() => window.__ios.speaking)) === null && (await names()).includes('plugin:lv-tts|stop'));
+
+        // «Ver original»: el visor del sistema (aquí, el texto: no hay archivo)
+        await ip.evaluate(() => document.querySelector('#sheet-original').click());
+        await ip.waitForTimeout(400);
+        const staged = (await callsOf('pixpin_stage_file'))[0];
+        const opened = (await callsOf('plugin:lv-tts|open_document'))[0];
+        check(`${N}: «Ver original» usa open_document con la ruta preparada`, !!staged && staged.size > 10 && !!opened && /^\/var\/mobile\/.*\/abrir-en-pixpin\/.+\.txt$/.test(opened.path), { staged, opened });
+        await ip.evaluate(() => { window.__ios.openError = 'No hay ninguna app para abrir este documento.'; document.querySelector('#sheet-original').click(); });
+        await ip.waitForTimeout(400);
+        check(`${N}: si no se puede abrir, dice por qué`, await ip.evaluate(() => /No hay ninguna app/.test(document.querySelector('#toasts').textContent)));
+
+        // Archivos con la app abierta: en mitad de una lectura y con un diálogo encima
+        await ip.evaluate(() => { LV.app.setMode('focus'); LV.app.play(); document.querySelector('#modal-paste').showModal(); });
+        await clearCalls();
+        const before = await libCount();
+        await ip.evaluate((dir) => {
+            const one = [{ path: dir + 'Caliente.txt', name: 'Caliente.txt' }];
+            window.__ev['open-files']({ payload: one });
+            window.__ev['open-files']({ payload: one }); // repetido
+            window.__ev['open-files']({ payload: [{ path: dir + 'Otro.txt', name: 'Otro.txt' }] });
+        }, INBOX);
+        await ip.waitForFunction(() => /misma tanda/.test(LV.app.state.book.text), null, { timeout: 15000 }).catch(() => {});
+        await ip.waitForTimeout(300);
+        const hot = { added: (await libCount()) - before, reads: (await callsOf('pixpin_read_file')).length, dialog: await ip.evaluate(() => !!document.querySelector('dialog[open]')), playing: (await state(ip)).playing, err: await ip.evaluate(() => [...document.querySelectorAll('.toast.is-error')].map((t) => t.textContent)) };
+        check(`${N}: archivos abiertos en caliente, cada uno una sola vez`, hot.added === 2 && hot.reads === 2 && !hot.dialog && !hot.playing && !hot.err.some((t) => /No se pudo abrir «/.test(t)), hot);
+
+        // Foto sin tipo MIME: OCR por la extensión
+        if (N === 'iPhone') {
+            await ip.evaluate((dir) => window.__ev['open-files']({ payload: [{ path: dir + 'IMG_0042.HEIC', name: 'IMG_0042.HEIC' }] }), INBOX);
+            await ip.waitForFunction(() => LV.app.state.book.source === 'OCR', null, { timeout: 90000 }).catch(() => {});
+            check(`${N}: una foto .HEIC sin tipo va por OCR`, await ip.evaluate(() => LV.app.state.book.source === 'OCR' && /primer párrafo/.test(LV.app.state.book.text)));
+        }
+
+        // PDF: el visor de la app, que se desplaza y amplía con los dedos sin activar los gestos de lectura
+        await ip.setInputFiles('#file-input', path.join(FIX, 'con-imagen.pdf'));
+        await ip.waitForFunction(() => LV.app.state.book.source === 'PDF', null, { timeout: 60000 });
+        await ip.waitForTimeout(400);
+        await ip.evaluate(() => document.querySelector('#sheet-original').click());
+        await ip.waitForSelector('#original-host canvas', { timeout: 30000 });
+        await ip.waitForTimeout(500);
+        await cshot([3, 'pdf']);
+        const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+        const pv = () => ip.evaluate(() => ({ zoom: parseInt(document.querySelector('.pv-zoom').textContent, 10), top: document.querySelector('.pv-scroll').scrollTop, size: LV.app.settings.rsvpSize, wpm: LV.app.settings.wpm, sheet: !document.querySelector('#quick-sheet').hidden }));
+        const p0 = await pv();
+        const cx = dev.w / 2, cy = dev.h / 2;
+        await touch('touchStart', [[cx - 40, cy], [cx + 40, cy]]);
+        for (let i = 1; i <= 10; i++) { await touch('touchMove', [[cx - 40 - i * 6, cy], [cx + 40 + i * 6, cy]]); await ip.waitForTimeout(16); }
+        await touch('touchEnd', []);
+        await ip.waitForTimeout(300);
+        const p1 = await pv();
+        await touch('touchStart', [[cx, cy + 150]]);
+        for (let i = 1; i <= 10; i++) { await touch('touchMove', [[cx, cy + 150 - i * 30]]); await ip.waitForTimeout(16); }
+        await touch('touchEnd', []);
+        await ip.waitForTimeout(500);
+        const p2 = await pv();
+        check(`${N}: PDF: pellizcar amplía y deslizar desplaza, sin tocar tamaño ni velocidad`, p1.zoom > p0.zoom * 1.5 && p2.top > p1.top + 50 && p2.size === p0.size && p2.wpm === p0.wpm && !p2.sheet, [p0, p1, p2]);
+        await ip.tap('.pv-close');
+        await ip.waitForTimeout(200);
+
+        // Horizontal: nada debajo de la muesca ni fuera de la pantalla
+        await ip.evaluate(() => { document.querySelector('#toasts').innerHTML = ''; });
+        await ip.tap('#reader-back');
+        await ip.waitForTimeout(200);
+        await cshot([4, 'biblioteca-inicio']);
+        await ip.evaluate(() => document.querySelector('#load-sample').click());
+        await ip.waitForFunction(() => LV.app.state.book.source === 'ejemplo');
+        await ip.evaluate(() => { LV.app.setSetting('immersive', false); LV.app.setMode('focus'); LV.app.seek(30); });
+        await ip.waitForTimeout(300);
+        await cshot([5, 'lector']);
+        await ip.evaluate(() => LV.app.setMode('guided'));
+        await ip.waitForTimeout(300);
+        await cshot([6, 'pagina']);
+        await ip.setViewportSize({ width: dev.h, height: dev.w });
+        await safe(true);
+        await ip.waitForTimeout(500);
+        await cshot([7, 'horizontal-pagina']);
+        await ip.evaluate(() => LV.app.setMode('focus'));
+        await ip.waitForTimeout(300);
+        await cshot([8, 'horizontal-lector']);
+        const land = await ip.evaluate((side) => {
+            const out = [];
+            const W = innerWidth, H = innerHeight;
+            const vis = (s) => [...document.querySelectorAll(s)].filter((x) => x.offsetWidth);
+            vis('.hud-top button, .hud-bottom button, .edge-progress, .touch-meta span, .rsvp-frame').forEach((x) => {
+                const r = x.getBoundingClientRect();
+                if (r.left < side || r.right > W - side || r.top < 0 || r.bottom > H) out.push([x.id || x.className, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]);
+            });
+            const box = (s) => document.querySelector(s).getBoundingClientRect();
+            const f = box('.rsvp-frame'), pill = box('.pill');
+            const overlap = [f.top < box('.hud-top').bottom - 14 && 'arriba', f.bottom > box('.edge-progress').top && 'progreso',
+                box('#tm-progress').bottom > pill.top && (box('#tm-progress').right > pill.left || box('#tm-left').left < pill.right) && 'números'].filter(Boolean);
+            return { out, overlap, scroll: document.documentElement.scrollWidth > W, small: vis('.hud-top button, .hud-bottom button').filter((x) => x.offsetWidth < 44 || x.offsetHeight < 38).map((x) => x.id) };
+        }, dev.side);
+        check(`${N}: en horizontal nada queda bajo la muesca, fuera de la pantalla ni encima de la palabra`, !land.out.length && !land.overlap.length && !land.scroll, land);
+        check(`${N}: botones del lector cómodos para el dedo`, !land.small.length, land.small);
+        await ip.evaluate(() => document.querySelector('#btn-voice').click());
+        await ip.waitForTimeout(500);
+        await cshot([9, 'horizontal-voz']);
+        await ip.evaluate(() => document.querySelector('#pop-voice [data-pop-close]').click());
+        await ip.tap('#reader-back');
+        await ip.waitForTimeout(300);
+        await cshot([10, 'horizontal-inicio']);
+        await ip.evaluate(() => document.querySelector('[data-open="settings"]').click());
+        await ip.waitForTimeout(500);
+        await cshot([11, 'horizontal-ajustes']);
+        const smallFonts = await ip.evaluate(() => [...document.querySelectorAll('input:not([type=range]):not([type=checkbox]):not([type=file]), select, textarea')].filter((x) => parseFloat(getComputedStyle(x).fontSize) < 16).map((x) => x.id || x.dataset.setting));
+        check(`${N}: ningún campo amplía la página al enfocarlo (letra de 16 px o más)`, smallFonts.length === 0, smallFonts);
+        await ip.setViewportSize({ width: dev.w, height: dev.h });
+        await safe(false);
+
+        // Azure avisa de que el texto sale del dispositivo
+        await ip.evaluate(() => { LV.app.setSetting('voiceProvider', 'azure'); document.querySelectorAll('#voice-block details').forEach((x) => { x.open = true; }); document.querySelector('#azure-notice').scrollIntoView(); });
+        await ip.waitForTimeout(300);
+        await cshot([12, 'azure']);
+        check(`${N}: Azure avisa de que el texto se envía a Microsoft`, await ip.isVisible('#azure-notice') && !(await ip.evaluate(() => /nada se envía/.test(document.body.textContent))));
+        await ip.evaluate(() => { LV.app.setSetting('voiceProvider', 'system'); document.querySelector('#panel-settings [data-close]').click(); });
+
+        // Borrar un libro: con un diálogo propio (WKWebView no muestra confirm())
+        const n0 = await libCount();
+        await ip.evaluate(() => { document.querySelector('[data-open="library"]').click(); });
+        await ip.waitForSelector('#library-list [data-delete]');
+        await ip.evaluate(() => document.querySelector('#library-list [data-delete]').click());
+        await ip.waitForSelector('#modal-confirm[open]');
+        await ip.waitForTimeout(300);
+        await cshot([13, 'confirmar']);
+        await ip.tap('#modal-confirm [value="cancel"]');
+        await ip.waitForTimeout(200);
+        const n1 = await libCount();
+        await ip.evaluate(() => document.querySelector('#library-list [data-delete]').click());
+        await ip.waitForSelector('#modal-confirm[open]');
+        await ip.tap('#confirm-ok');
+        await ip.waitForTimeout(400);
+        const n2 = await libCount();
+        check(`${N}: borrar un libro pregunta antes, cancelar lo conserva`, n1 === n0 && n2 === n0 - 1, [n0, n1, n2]);
+
+        // Un enlace de PixPin y todo lo anterior: nunca se llama a nada de PixPin
+        await ip.evaluate(() => { const f = window.__ev['pixpin-open']; if (f) f({ payload: 'lecturaveloz://pixpin/abrir?doc=x1&nombre=a.md&uri=content%3A%2F%2Fa' }); });
+        await ip.evaluate(async () => {
+            const b = (await LV.storage.books.all())[0];
+            await LV.storage.books.patch(b.id, { pixpin: { doc: 'x1', tipo: 'texto' } });
+        });
+        await ip.evaluate(() => document.querySelector('#library-list .book-card').click());
+        await ip.waitForTimeout(300);
+        await ip.evaluate(() => { LV.app.play(); });
+        await ip.waitForTimeout(500);
+        await ip.evaluate(() => { LV.app.pause(); });
+        await ip.waitForTimeout(200);
+        const px = await ip.evaluate(() => ({ calls: window.__pixpin, marked: !!LV.app.state.book.pixpin }));
+        check(`${N}: no se llama a nada de PixPin (copy_uri, notify_pixpin, open_in_pixpin, sync)`, px.calls.length === 0 && px.marked, px);
+        await ictx.close();
+    }
+
+    // Un Mac de verdad (sin pantalla táctil)
+    {
+        const mctx = await browser.newContext({ viewport: { width: 1200, height: 800 }, userAgent: IOS_DEVICES[1].ua });
+        const mp = await mctx.newPage();
+        mp.on('pageerror', (e) => errors.push('pageerror (Mac): ' + e.message));
+        await mp.addInitScript(IOS_MOCK, { touchPoints: 0, files: {}, cold: null });
+        await mp.goto(`http://localhost:${PORT}/`);
+        await mp.waitForFunction(() => window.LV && LV.app && window.__ev['open-files']);
+        const mac = await mp.evaluate(() => ({ p: LV.platform, native: LV.speech.nativeTts, mobile: document.body.classList.contains('mobile-app'), touch: document.body.classList.contains('touch'), pix: !!window.__ev['pixpin-open'], plugin: window.__calls.filter((c) => /lv-tts/.test(c[0])).length }));
+        check('Mac: la app de escritorio no se confunde con un iPad', !mac.p.ios && !mac.p.mobileApp && !mac.native && !mac.mobile && !mac.touch && mac.pix && mac.plugin === 0, mac);
+        await mctx.close();
+    }
+
     check('Sin errores de JavaScript en consola', errors.length === 0, errors);
     check('Sin conexiones a terceros (fuentes, librerías y OCR van dentro de la app)', external.size === 0, [...external]);
 

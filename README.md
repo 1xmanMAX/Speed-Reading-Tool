@@ -50,9 +50,17 @@ La versión 1.0.0 está preparada para publicarse gratis en Google Play (AAB, AP
 - `npm run vendor`: copia en `web/vendor/` las librerías, fuentes y modelos del OCR (lo hacen solos `tauri build` y las pruebas).
 - `npm run android:build`: AAB para Play · `npm run android:apk`: APK para instalar a mano.
 
+## iPhone y iPad
+
+La versión de iOS (16.4 o posterior) usa las voces del sistema y abre documentos desde *Archivos* o *Compartir*. No tiene PixPin, voz en segundo plano ni ventana flotante. La compilación se comprueba en el workflow `ios.yml`.
+
+- **Sin Mac:** abre la versión web en Safari y elige *Compartir → Añadir a pantalla de inicio*.
+- **Con Mac y Xcode:** `npm ci`, `npm run ios:init` y `npm run ios:dev`.
+- Instalación, TestFlight y App Store: [docs/IOS.md](docs/IOS.md). Textos de la ficha: [store/ficha-ios.md](store/ficha-ios.md).
+
 ## En el móvil: gestos al estilo VLC
 
-En Android (y en cualquier pantalla táctil), el lector se controla con gestos en **toda la pantalla y en todos los modos**, y muestra los valores en grande mientras deslizas:
+En Android, iPhone y iPad (y en cualquier pantalla táctil), el lector se controla con gestos en **toda la pantalla y en todos los modos**, y muestra los valores en grande mientras deslizas:
 
 | Gesto | Acción |
 |---|---|
@@ -161,7 +169,7 @@ Requisitos: [Node 20+](https://nodejs.org) y [Rust](https://rustup.rs). Después
 | Escritorio (desarrollo) | `npm run dev` | En Linux necesitas `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev`. |
 | Windows / macOS / Linux | `npm run build` | Genera `.msi`/`.exe`, `.dmg`/`.app`, y `.deb`/`.rpm`/`.AppImage` en `src-tauri/target/release/bundle/`. |
 | Android | `npm run android:init` y después `npm run android:build` | Necesita Android SDK y NDK, Java 17 y los targets de Rust para Android. |
-| iOS | `npm run ios:init` y después `npm run ios:build` | Solo en macOS con Xcode y una cuenta de desarrollador. |
+| iOS | `npm run ios:init` y después `npm run ios:build` | Solo en macOS con Xcode; para probar en tu iPhone basta un Apple ID gratuito. Ver [docs/IOS.md](docs/IOS.md). |
 
 **Compilación automática:** al subir una etiqueta (`git tag v1.0.0 && git push --tags`), GitHub Actions compila Windows, macOS (Intel y Apple Silicon), Linux y un APK de Android, y crea un borrador de *release*. Además, cada push a `main` publica la versión web en GitHub Pages: activa *Settings → Pages → Source: GitHub Actions*.
 
@@ -184,6 +192,7 @@ web/                 Interfaz (HTML, CSS y JS sin dependencias)
   sw.js              Service worker (funciona sin conexión)
 src-tauri/           App nativa (Rust): atajo global, portapapeles y enlaces lecturaveloz://
 docs/PIXPIN.md       Guía de integración con PixPin
+docs/IOS.md          Guía de iPhone y iPad: instalar, compilar y publicar
 ```
 
 ## Sobre la evidencia

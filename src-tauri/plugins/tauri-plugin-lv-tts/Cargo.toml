@@ -2,7 +2,7 @@
 name = "tauri-plugin-lv-tts"
 version = "0.1.0"
 edition = "2021"
-description = "Voz nativa de Android (TextToSpeech) para Lectura Veloz"
+description = "Voz nativa de Android (TextToSpeech) y de iOS (AVSpeechSynthesizer) para Lectura Veloz"
 links = "tauri-plugin-lv-tts"
 publish = false
 

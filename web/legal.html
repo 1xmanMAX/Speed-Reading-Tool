@@ -31,7 +31,7 @@
 <main>
     <a class="back" href="index.html">‹ Volver a Lectura Veloz</a>
     <h1>Privacidad, términos y licencias</h1>
-    <p class="muted">Lectura Veloz · Última actualización: 30 de octubre de 2026</p>
+    <p class="muted">Lectura Veloz · Última actualización: 25 de diciembre de 2026</p>
     <nav class="toc">
         <a href="#privacidad">Privacidad</a>
         <a href="#terminos">Términos de uso</a>
@@ -41,33 +41,38 @@
 
     <section id="privacidad">
         <h2>Política de privacidad</h2>
+        <p class="muted">Vale para todas las versiones de Lectura Veloz: iPhone y iPad (App Store), Android (Google Play), escritorio y web. Si algo solo afecta a una, se indica.</p>
         <p><strong>En resumen: Lectura Veloz no recoge ni vende ningún dato tuyo.</strong> No tiene cuentas, publicidad, analítica ni rastreadores, y todo lo que haces se queda en tu dispositivo. Solo si activas las voces de Microsoft Azure con tu propia clave, el texto que se lee en voz alta se envía a Microsoft (ver más abajo).</p>
 
         <h3>Qué se guarda y dónde</h3>
         <ul>
             <li><strong>Tus libros y documentos</strong> (el texto, sus imágenes y el archivo original) se guardan solo en el almacenamiento interno de la app en tu dispositivo.</li>
             <li><strong>Tu progreso, tus ajustes y tus estadísticas de lectura</strong> también se guardan solo en tu dispositivo.</li>
-            <li>El <strong>reconocimiento de texto (OCR)</strong> de fotos y PDF escaneados se hace dentro de la app, en tu dispositivo, con modelos incluidos en ella. Las imágenes no salen del teléfono.</li>
+            <li>El <strong>reconocimiento de texto (OCR)</strong> de fotos y PDF escaneados se hace dentro de la app, en tu dispositivo, con modelos incluidos en ella. Las imágenes no salen de él.</li>
+            <li><strong>Copias de seguridad.</strong> Si tienes activadas las copias de tu dispositivo (por ejemplo, iCloud o Google), pueden incluir los datos de la app. Las gestionan Apple o Google con tu cuenta, no Lectura Veloz.</li>
             <li>La app no tiene servidores propios y no recibe ninguna copia de tus datos.</li>
         </ul>
 
         <h3>Cuándo se conecta algo a internet</h3>
-        <p>La app funciona sin conexión. Solo hay comunicación con otros servicios en estos casos, y siempre porque tú lo eliges:</p>
+        <p>La app funciona sin conexión. Solo hay comunicación con otros servicios en estos casos, casi siempre porque tú lo eliges:</p>
         <ul>
             <li><strong>Voces de Microsoft Azure (opcional).</strong> Si escribes tu propia clave de Azure en «Más voces», el texto que se lee en voz alta se envía a Microsoft para generar el audio, según la <a href="https://privacy.microsoft.com/es-es/privacystatement">declaración de privacidad de Microsoft</a>. Tu clave se guarda solo en tu dispositivo. Si no la configuras, no se envía nada.</li>
-            <li><strong>Voz del sistema.</strong> La lectura en voz alta usa el motor de voz que elijas en tu dispositivo (por ejemplo, «Speech Services by Google»). Algunos motores usan internet para sus voces de mayor calidad; eso lo gestiona el motor según su propia política, no Lectura Veloz.</li>
-            <li><strong>PixPin.</strong> Si usas la integración con PixPin, los documentos y la posición de lectura se intercambian directamente entre las dos apps dentro de tu dispositivo, sin pasar por internet.</li>
+            <li><strong>Voz del sistema.</strong> La lectura en voz alta usa las voces de tu dispositivo: en iPhone y iPad, las de Apple instaladas en él; en Android, las del motor que elijas (por ejemplo, «Speech Services by Google»). En Android, escritorio y web, algunos motores usan internet para sus voces de mayor calidad; eso lo gestiona el motor según su propia política, no Lectura Veloz.</li>
+            <li><strong>PixPin (solo Android y Windows).</strong> Si usas la integración con PixPin, los documentos y la posición de lectura se intercambian directamente entre las dos apps dentro de tu dispositivo, sin pasar por internet.</li>
+            <li><strong>Abrir o compartir el original.</strong> Si envías un documento a otra app desde la hoja de compartir del sistema, esa app lo recibe y lo trata según su propia política.</li>
+            <li><strong>Versión web.</strong> Las páginas las sirve GitHub Pages, que como cualquier alojamiento puede registrar tu dirección IP. Si el OCR incluido no arranca, el navegador descarga otro motor (Tesseract.js) desde jsDelivr; tus documentos no se envían a ninguno de los dos.</li>
         </ul>
 
         <h3>Permisos</h3>
         <ul>
             <li><strong>Internet:</strong> solo para las voces de Azure si las activas.</li>
             <li><strong>Vibración:</strong> para el aviso táctil al pasar por tus valores favoritos.</li>
+            <li><strong>Cámara (solo iPhone y iPad):</strong> únicamente si al importar eliges «Hacer foto». iOS te pide permiso y la foto se trata en tu dispositivo, como cualquier otro documento que importes.</li>
         </ul>
-        <p>La app no pide acceso a tu ubicación, contactos, cámara, micrófono ni a tus fotos o archivos: solo abre los documentos que tú eliges.</p>
+        <p>La app no pide acceso a tu ubicación, contactos ni micrófono, ni a toda tu fototeca o tus archivos: solo abre los documentos y las fotos que tú eliges. En Android tampoco pide la cámara.</p>
 
         <h3>Borrar tus datos</h3>
-        <p>Puedes borrar cualquier libro desde la biblioteca y tus estadísticas desde «Estadísticas → Borrar estadísticas». Desinstalar la app o borrar sus datos en los ajustes de Android elimina todo de forma definitiva. Como no hay cuentas ni servidores, no hay nada más que borrar.</p>
+        <p>Puedes borrar cualquier libro desde la biblioteca y tus estadísticas desde «Estadísticas → Borrar estadísticas». Para eliminarlo todo de tu dispositivo, elimina la app (en iPhone y iPad, «Eliminar app»; «Descargar app» conserva los datos) o, en Android, borra también sus datos en los ajustes. En la versión web, borra los datos del sitio en el navegador. Como no hay cuentas ni servidores, no tenemos nada tuyo que borrar.</p>
 
         <h3>Menores</h3>
         <p>La app no está dirigida a menores de 13 años y no recoge datos de nadie, tampoco de menores.</p>
@@ -76,7 +81,7 @@
         <p>Si en el futuro la app incluye cuentas, sincronización o suscripciones, esta política se actualizará <em>antes</em> de que esas funciones estén disponibles, explicando qué datos usan y cómo borrarlos (incluida la eliminación de la cuenta desde la app y desde la web).</p>
 
         <h3>Contacto</h3>
-        <p>Para cualquier pregunta sobre privacidad, escribe a la dirección de contacto que aparece en la ficha de Lectura Veloz en Google Play, o abre una incidencia en <a href="https://github.com/1xmanMAX/Speed-Reading-Tool/issues">github.com/1xmanMAX/Speed-Reading-Tool</a>.</p>
+        <p>Para cualquier pregunta sobre privacidad, escribe a la dirección de contacto que aparece en la ficha de Lectura Veloz en el App Store o en Google Play, o abre una incidencia en <a href="https://github.com/1xmanMAX/Speed-Reading-Tool/issues">github.com/1xmanMAX/Speed-Reading-Tool</a>.</p>
     </section>
 
     <section id="terminos">
@@ -123,7 +128,7 @@
 
     <section id="english" lang="en">
         <h2>English summary</h2>
-        <p><strong>Privacy.</strong> Lectura Veloz collects no personal data. It has no accounts, ads, analytics or trackers, and no servers of its own. Books, progress, settings and statistics are stored only on your device; OCR runs on-device with bundled models. The app only contacts a third party if you enter your own Microsoft Azure Speech key (the text being read aloud is then sent to Microsoft to synthesize audio). Permissions: Internet (only for optional Azure voices) and vibration. Uninstalling the app deletes all of its data. The app is not directed at children under 13. If accounts or subscriptions are added in the future, this policy will be updated before they launch, including in-app and web account deletion.</p>
+        <p><strong>Privacy.</strong> Lectura Veloz collects no personal data. It has no accounts, ads, analytics or trackers, and no servers of its own. Books, progress, settings and statistics are stored only on your device; OCR runs on-device with bundled models. The app only contacts a third party if you enter your own Microsoft Azure Speech key (the text being read aloud is then sent to Microsoft to synthesize audio). System or iCloud/Google device backups, if you enable them, may include app data. Permissions: Internet (only for optional Azure voices), vibration and, on iPhone and iPad, the camera, only if you choose to take a photo when importing. Uninstalling the app deletes its data from the device. This policy covers the iPhone and iPad (App Store), Android (Google Play), desktop and web versions. The app is not directed at children under 13. If accounts or subscriptions are added in the future, this policy will be updated before they launch, including in-app and web account deletion.</p>
         <p><strong>Terms.</strong> The app is free and provided "as is". OCR uses Datalab's Indra OCR models under the AI Pubs Open RAIL-M (modified) license, whose Attachment A use restrictions apply to your use of the models and their output (see the Spanish section above and the bundled license).</p>
     </section>
 </main>

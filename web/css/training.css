@@ -48,7 +48,7 @@
     box-shadow: var(--shadow);
     transition: transform .2s var(--ease), border-color .2s, background .2s;
 }
-.tr-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+@media (hover: hover) { .tr-card:hover { transform: translateY(-2px); border-color: var(--accent); } }
 .tr-card:active { transform: scale(.985); }
 .tr-card-icon {
     width: 42px;
@@ -145,11 +145,12 @@
     min-width: 0;
     min-height: 0;
     transition: background .15s, color .15s, transform .1s;
+    -webkit-user-select: none;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
 }
 .tr-cell.has-dot { place-items: end center; padding-bottom: 3%; }
-.tr-cell:hover:not(:disabled) { background: var(--border); }
+@media (hover: hover) { .tr-cell:hover:not(:disabled) { background: var(--border); } }
 .tr-cell:active:not(:disabled) { transform: scale(.95); }
 .tr-cell:disabled { cursor: default; color: var(--text-muted); }
 .tr-cell.is-found { background: var(--accent-soft); color: var(--accent); }
@@ -297,7 +298,7 @@
     overflow-wrap: anywhere;
     transition: background .15s, border-color .15s;
 }
-.tr-option:hover:not(:disabled) { border-color: var(--accent); }
+@media (hover: hover) { .tr-option:hover:not(:disabled) { border-color: var(--accent); } }
 .tr-option.is-selected { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .tr-option.is-correct { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
 .tr-option.is-wrong { border-color: var(--focus-letter); color: var(--focus-letter); background: transparent; text-decoration: line-through; }

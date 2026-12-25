@@ -7,10 +7,13 @@
 //!   to ~3 s for the clipboard to change (PixPin copies OCR text right before
 //!   opening the link), then reads it.
 //! * Deep link `lecturaveloz://read?text=...`: reads the given text directly.
+//! * iOS: documentos abiertos desde Archivos, «Abrir en» o Compartir. El sistema los
+//!   copia al buzón de la app y manda su URL `file://` (ver `deliver_files`).
 //!
 //! Events emitted to the frontend:
 //! * `"quick-read"`       payload: `String` (the text)
 //! * `"quick-read-image"` payload: `String` (`data:image/png;base64,...`, desktop only)
+//! * `"open-files"`       payload: `[{path, name}]` (iOS); se leen con `pixpin_read_file`
 //!
 //! * `"reader-cmd"`       payload: `String`, one of `toggle`, `faster`,
 //!   `slower`, `next`, `prev`, `float`, `voice` (desktop global shortcuts
@@ -21,6 +24,7 @@
 //! its listeners, the frontend should call the `quick_read_ready` command once
 //! after registering listeners; it returns the pending item (if any).
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -32,7 +36,11 @@ use tauri_plugin_deep_link::DeepLinkExt;
 
 const SCHEME: &str = "lecturaveloz";
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
-const POLL_STEPS: u32 = 12; // 12 * 250 ms = 3 s
+/// 12 * 250 ms = 3 s. En iOS una sola lectura: cada una puede sacar el aviso «¿Permitir
+/// pegar?» y allí no hay PixPin que vaya a cambiar el portapapeles.
+const POLL_STEPS: u32 = if cfg!(target_os = "ios") { 0 } else { 12 };
+/// iOS no deja leer el portapapeles hasta que la app está activa, y el enlace llega antes.
+const IOS_CLIPBOARD_DELAY: Duration = Duration::from_millis(700);
 
 /// Item returned by `quick_read_ready` for a quick read that arrived before
 /// the frontend was listening.
@@ -52,13 +60,25 @@ enum QuickRead {
     Pixpin {
         url: String,
     },
+    /// Documentos abiertos desde otra app en iOS.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    Files {
+        files: Vec<OpenedFile>,
+    },
 }
 
-/// Ficheros que PixPin ha pedido abrir: solo esos se pueden leer con
-/// `pixpin_read_file` (además de la caché propia en Android).
+/// Un documento que el sistema ha pedido abrir: `path` se lee con `pixpin_read_file`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct OpenedFile {
+    path: String,
+    name: String,
+}
+
+/// Ficheros que PixPin (o el sistema, en iOS) ha pedido abrir: solo esos se pueden leer
+/// con `pixpin_read_file` (además de la caché propia en Android).
 #[derive(Default)]
 struct PixpinState {
-    allowed: Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    allowed: Mutex<std::collections::HashSet<PathBuf>>,
 }
 
 /// Clipboard content as read from the system.
@@ -176,7 +196,117 @@ fn deliver<R: Runtime>(app: &AppHandle<R>, clip: Clip) {
         QuickRead::Text { text } => app.emit("quick-read", text),
         QuickRead::Image { data_url } => app.emit("quick-read-image", data_url),
         QuickRead::Pixpin { url } => app.emit("pixpin-open", url),
+        QuickRead::Files { files } => app.emit("open-files", files),
     };
+}
+
+/// Carpetas donde iOS deja la copia de un documento abierto desde otra app: `Documents/Inbox`
+/// o, según la versión y la app de origen, `tmp/<identificador>-Inbox`. Solo las que existen.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn inbox_dirs(documents: Option<PathBuf>, temp: Option<PathBuf>, identifier: &str) -> Vec<PathBuf> {
+    [
+        documents.map(|d| d.join("Inbox")),
+        temp.map(|d| d.join(format!("{identifier}-Inbox"))),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|d| d.canonicalize().ok())
+    .collect()
+}
+
+/// ¿`path` (canónica) está dentro de alguna de esas carpetas?
+fn is_inside(path: &Path, dirs: &[PathBuf]) -> bool {
+    dirs.iter().any(|d| path != d && path.starts_with(d))
+}
+
+/// El buzón de la app; vacío fuera de iOS (allí nunca se borra lo que abre el usuario).
+fn app_inbox<R: Runtime>(app: &AppHandle<R>) -> Vec<PathBuf> {
+    #[cfg(target_os = "ios")]
+    return inbox_dirs(
+        app.path().document_dir().ok(),
+        app.path().temp_dir().ok(),
+        &app.config().identifier,
+    );
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = app;
+        Vec::new()
+    }
+}
+
+/// Los documentos que hay ahora en el buzón, por nombre.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn inbox_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .filter_map(|e| e.ok()?.path().canonicalize().ok())
+        .filter(|p| p.is_file() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
+        .collect();
+    files.sort();
+    files
+}
+
+/// Autoriza la lectura de estos documentos y devuelve los que hay que anunciar. Uno del
+/// buzón ya anunciado y sin leer no se repite: puede llegar por la URL y por el repaso
+/// que hace `quick_read_ready`.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn authorize_files(
+    allowed: &mut std::collections::HashSet<PathBuf>,
+    paths: Vec<PathBuf>,
+    inbox: &[PathBuf],
+) -> Vec<OpenedFile> {
+    let mut files = Vec::new();
+    for path in paths {
+        let Ok(canon) = path.canonicalize() else {
+            eprintln!("No se encontró el documento abierto: {}", path.display());
+            continue;
+        };
+        if !canon.is_file() {
+            continue; // p. ej. una carpeta o un paquete
+        }
+        let is_new = allowed.insert(canon.clone());
+        if !is_new && is_inside(&canon, inbox) {
+            continue;
+        }
+        files.push(OpenedFile {
+            name: canon.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            path: canon.to_string_lossy().into_owned(),
+        });
+    }
+    files
+}
+
+/// Guarda documentos para cuando la interfaz esté lista. iOS manda una URL por llamada:
+/// si se abren varios a la vez, se juntan.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn queue_files(pending: &mut Option<QuickRead>, new: Vec<OpenedFile>) {
+    if let Some(QuickRead::Files { files }) = pending {
+        files.extend(new);
+    } else {
+        *pending = Some(QuickRead::Files { files: new });
+    }
+}
+
+/// iOS: documentos abiertos desde Archivos, «Abrir en» o Compartir. Cada uno se entrega una
+/// sola vez, por el evento o por `quick_read_ready`: su copia se borra al leerla.
+#[cfg(target_os = "ios")]
+fn deliver_files<R: Runtime>(app: &AppHandle<R>, paths: Vec<PathBuf>) {
+    let inbox = app_inbox(app);
+    let files = authorize_files(&mut app.state::<PixpinState>().allowed.lock().unwrap(), paths, &inbox);
+    if files.is_empty() {
+        return;
+    }
+    let state = app.state::<QuickState>();
+    // `quick_read_ready` marca `ready` con este mismo candado: no se pierde ni se repite.
+    let mut pending = state.pending.lock().unwrap();
+    if !state.ready.load(Ordering::SeqCst) {
+        queue_files(&mut pending, files);
+        return;
+    }
+    drop(pending);
+    let _ = app.emit("open-files", files);
 }
 
 /// PixPin pide abrir un documento en una posición: se autoriza la lectura de ese
@@ -201,18 +331,19 @@ fn deliver_pixpin<R: Runtime>(app: &AppHandle<R>, url: &Url) {
 
 const MAX_PIXPIN_FILE: u64 = 300 * 1024 * 1024;
 
-/// Lee un documento enviado por PixPin. Solo se permiten los ficheros autorizados
-/// por un enlace `lecturaveloz://pixpin/abrir` y la caché de la app (Android copia
-/// ahí el documento compartido).
+/// Lee un documento enviado por PixPin o abierto desde otra app en iOS. Solo se permiten
+/// los ficheros autorizados por un enlace `lecturaveloz://pixpin/abrir` o por el sistema, y
+/// la caché de la app (Android copia ahí el documento compartido). La copia del buzón de
+/// iOS se borra al leerla.
 #[tauri::command]
 fn pixpin_read_file<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, PixpinState>,
     path: String,
 ) -> Result<tauri::ipc::Response, String> {
-    let canon = std::path::PathBuf::from(&path)
+    let canon = PathBuf::from(&path)
         .canonicalize()
-        .map_err(|e| format!("No se encontró el documento de PixPin ({path}): {e}"))?;
+        .map_err(|e| format!("No se encontró el documento ({path}): {e}"))?;
     let cache = app.path().app_cache_dir().ok();
     let in_cache = cache
         .as_ref()
@@ -221,26 +352,34 @@ fn pixpin_read_file<R: Runtime>(
     let allowed = in_cache || state.allowed.lock().unwrap().contains(&canon);
     if !allowed {
         return Err(format!(
-            "Este documento no fue enviado por PixPin ({}; caché: {}).",
+            "Este documento no se abrió desde otra app ({}; caché: {}).",
             canon.display(),
             cache.map(|d| d.display().to_string()).unwrap_or_else(|| "desconocida".into())
         ));
     }
-    let meta = std::fs::metadata(&canon)
-        .map_err(|e| format!("No se pudo mirar el documento de PixPin ({}): {e}", canon.display()))?;
-    if !meta.is_file() {
-        return Err(format!("{} no es un archivo.", canon.display()));
+    let result = read_document(&canon, MAX_PIXPIN_FILE);
+    if is_inside(&canon, &app_inbox(&app)) {
+        // También si falló: si no, se volvería a ofrecer en cada arranque.
+        let _ = std::fs::remove_file(&canon);
+        state.allowed.lock().unwrap().remove(&canon);
     }
-    if meta.len() > MAX_PIXPIN_FILE {
+    result.map(tauri::ipc::Response::new)
+}
+
+fn read_document(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("No se pudo mirar el documento ({}): {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} no es un archivo.", path.display()));
+    }
+    if meta.len() > max {
         return Err(format!(
             "El documento es demasiado grande ({} MB; máximo {} MB).",
             meta.len() / (1024 * 1024),
-            MAX_PIXPIN_FILE / (1024 * 1024)
+            max / (1024 * 1024)
         ));
     }
-    let bytes = std::fs::read(&canon)
-        .map_err(|e| format!("No se pudo leer el documento de PixPin ({}): {e}", canon.display()))?;
-    Ok(tauri::ipc::Response::new(bytes))
+    std::fs::read(path).map_err(|e| format!("No se pudo leer el documento ({}): {e}", path.display()))
 }
 
 /// Progreso de lectura que se devuelve a PixPin (mueve su marcador verde 🟢).
@@ -438,20 +577,26 @@ fn quick_read_waiting<R: Runtime>(app: &AppHandle<R>) {
         let state = app.state::<QuickState>();
         let last = state.last.lock().unwrap().clone();
         let mut delivered = false;
+        let mut unchanged = None;
+        if cfg!(target_os = "ios") {
+            std::thread::sleep(IOS_CLIPBOARD_DELAY);
+        }
         for step in 0..=POLL_STEPS {
-            if let Some(clip) = read_clip(&app) {
+            unchanged = read_clip(&app);
+            if let Some(clip) = unchanged.take() {
                 if last.as_ref() != Some(&clip.fingerprint()) {
                     deliver(&app, clip);
                     delivered = true;
                     break;
                 }
+                unchanged = Some(clip);
             }
             if step < POLL_STEPS {
                 std::thread::sleep(POLL_INTERVAL);
             }
         }
         if !delivered {
-            if let Some(clip) = read_clip(&app) {
+            if let Some(clip) = unchanged {
                 deliver(&app, clip);
             } else {
                 focus_main(&app);
@@ -464,7 +609,25 @@ fn quick_read_waiting<R: Runtime>(app: &AppHandle<R>) {
 /// Órdenes aceptadas por `lecturaveloz://control/<orden>` (las mismas que los atajos globales).
 const CONTROL_CMDS: &[&str] = &["toggle", "faster", "slower", "next", "prev", "float", "voice"];
 
+/// Las rutas de las URL `file://` (con los `%XX` ya descodificados).
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn file_paths(urls: &[Url]) -> Vec<PathBuf> {
+    urls.iter()
+        .filter(|u| u.scheme() == "file")
+        .filter_map(|u| u.to_file_path().ok())
+        .collect()
+}
+
 fn handle_urls<R: Runtime>(app: &AppHandle<R>, urls: Vec<Url>) {
+    #[cfg(target_os = "ios")]
+    {
+        // Lo busca scripts/ios-simulador.sh. Sin el contenido del enlace.
+        #[cfg(debug_assertions)]
+        for url in &urls {
+            eprintln!("[lectura-veloz] enlace recibido: {}://{}", url.scheme(), url.host_str().unwrap_or(""));
+        }
+        deliver_files(app, file_paths(&urls));
+    }
     for url in urls {
         if url.scheme() != SCHEME {
             continue;
@@ -481,7 +644,8 @@ fn handle_urls<R: Runtime>(app: &AppHandle<R>, urls: Vec<Url>) {
             "" | "clipboard" | "read" => quick_read_waiting(app),
             // `lecturaveloz://pindesk/abrir?...` (PinDesk, desde el 1-nov-2026) o
             // `lecturaveloz://pixpin/abrir?...` (el de antes) → documento enviado por PixPin
-            "pindesk" | "pixpin" => deliver_pixpin(app, &url),
+            // (en iOS no existen, y el enlace autorizaría a leer la ruta que trae)
+            "pindesk" | "pixpin" if !cfg!(target_os = "ios") => deliver_pixpin(app, &url),
             // `lecturaveloz://control/<orden>` → controla el lector sin robar el foco
             // (pensado para scripts de PixPin, AutoHotkey, accesos directos…).
             "control" => {
@@ -506,9 +670,24 @@ fn read_clipboard(app: AppHandle) -> Option<String> {
 /// Called by the frontend once its listeners are attached. Returns a quick
 /// read that arrived earlier (e.g. app cold-started by a deep link).
 #[tauri::command]
-fn quick_read_ready(state: tauri::State<'_, QuickState>) -> Option<QuickRead> {
-    state.ready.store(true, Ordering::SeqCst);
-    state.pending.lock().unwrap().take()
+fn quick_read_ready<R: Runtime>(app: AppHandle<R>, state: tauri::State<'_, QuickState>) -> Option<QuickRead> {
+    let item = {
+        let mut pending = state.pending.lock().unwrap();
+        state.ready.store(true, Ordering::SeqCst);
+        pending.take()
+    };
+    #[cfg(target_os = "ios")]
+    let item = item.or_else(|| {
+        // Lo que quedó en el buzón sin leer: tao no entrega la URL con la que se arrancó la
+        // app si iOS usa «escenas» (obligatorias con el SDK de iOS 27), pero la copia está.
+        let inbox = app_inbox(&app);
+        let mut allowed = app.state::<PixpinState>().inner().allowed.lock().unwrap();
+        let files = authorize_files(&mut allowed, inbox_files(&inbox), &inbox);
+        (!files.is_empty()).then_some(QuickRead::Files { files })
+    });
+    #[cfg(not(target_os = "ios"))]
+    let _ = app;
+    item
 }
 
 /// Window geometry saved before entering mini mode, restored on exit.
@@ -769,6 +948,20 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_lv_tts::init());
 
+    // iOS cierra el proceso de la página cuando falta memoria (casi siempre en segundo plano)
+    // y, si no se recarga, la app vuelve en blanco. Lo que llegue mientras tanto se guarda.
+    #[cfg(target_os = "ios")]
+    {
+        builder = builder.on_web_content_process_terminate(|webview| {
+            let app = webview.app_handle();
+            app.state::<QuickState>().ready.store(false, Ordering::SeqCst);
+            // Lo anunciado y sin leer se vuelve a ofrecer (sigue en el buzón).
+            let inbox = app_inbox(app);
+            app.state::<PixpinState>().allowed.lock().unwrap().retain(|p| !is_inside(p, &inbox));
+            let _ = webview.reload();
+        });
+    }
+
     builder
         .setup(|app| {
             let handle = app.handle().clone();
@@ -849,4 +1042,114 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Lectura Veloz");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    /// Carpeta temporal propia de cada prueba, con el buzón de iOS dentro.
+    fn sandbox(name: &str) -> (PathBuf, Vec<PathBuf>) {
+        let root = std::env::temp_dir().join(format!("lectura-veloz-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Documents/Inbox")).unwrap();
+        std::fs::create_dir_all(root.join("tmp/com.ejemplo-Inbox")).unwrap();
+        let inbox = inbox_dirs(Some(root.join("Documents")), Some(root.join("tmp")), "com.ejemplo");
+        (root.canonicalize().unwrap(), inbox)
+    }
+
+    fn names(files: &[OpenedFile]) -> Vec<&str> {
+        files.iter().map(|f| f.name.as_str()).collect()
+    }
+
+    #[test]
+    fn solo_las_url_de_archivo() {
+        let urls: Vec<Url> = [
+            "file:///private/var/Inbox/El%20Quijote%20%C3%B1.pdf",
+            "lecturaveloz://read?text=hola",
+            "https://example.com/a.pdf",
+        ]
+        .iter()
+        .map(|u| Url::parse(u).unwrap())
+        .collect();
+        #[cfg(unix)]
+        assert_eq!(file_paths(&urls), vec![PathBuf::from("/private/var/Inbox/El Quijote ñ.pdf")]);
+        #[cfg(not(unix))]
+        assert!(file_paths(&urls).len() <= 1);
+    }
+
+    #[test]
+    fn buzon_solo_carpetas_que_existen_y_no_ellas_mismas() {
+        let (root, inbox) = sandbox("buzon");
+        assert_eq!(inbox.len(), 2);
+        assert!(is_inside(&inbox[0].join("a.pdf"), &inbox));
+        assert!(is_inside(&inbox[1].join("a.pdf"), &inbox));
+        assert!(!is_inside(&inbox[0], &inbox));
+        assert!(!is_inside(&root.join("Documents/a.pdf"), &inbox));
+        assert!(!is_inside(&root.join("Documents/Inbox-2/a.pdf"), &inbox));
+        assert!(inbox_dirs(Some(root.join("nada")), None, "com.ejemplo").is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cada_documento_del_buzon_se_anuncia_una_vez() {
+        let (root, inbox) = sandbox("una-vez");
+        std::fs::write(inbox[0].join("b.epub"), "b").unwrap();
+        std::fs::write(inbox[1].join("a.txt"), "a").unwrap();
+        std::fs::write(inbox[0].join(".oculto"), "x").unwrap();
+        std::fs::create_dir(inbox[0].join("carpeta")).unwrap();
+        let found = inbox_files(&inbox);
+        assert_eq!(found.len(), 2);
+
+        let mut allowed = HashSet::new();
+        // Llega la URL de uno y después el repaso del buzón encuentra los dos.
+        let first = authorize_files(&mut allowed, vec![inbox[0].join("b.epub")], &inbox);
+        assert_eq!(names(&first), ["b.epub"]);
+        assert!(allowed.contains(Path::new(&first[0].path)));
+        assert_eq!(names(&authorize_files(&mut allowed, found, &inbox)), ["a.txt"]);
+
+        // Fuera del buzón sí se puede volver a abrir; lo que no existe se ignora.
+        let outside = root.join("c.txt");
+        std::fs::write(&outside, "c").unwrap();
+        for _ in 0..2 {
+            let files = authorize_files(&mut allowed, vec![outside.clone(), root.join("no.txt")], &inbox);
+            assert_eq!(names(&files), ["c.txt"]);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn varios_documentos_antes_de_estar_lista_la_interfaz() {
+        let file = |n: &str| OpenedFile { path: format!("/x/{n}"), name: n.into() };
+        let mut pending = Some(QuickRead::Text { text: "hola".into() });
+        queue_files(&mut pending, vec![file("a.pdf")]);
+        queue_files(&mut pending, vec![file("b.pdf")]);
+        // La forma exacta que espera la web
+        assert_eq!(
+            serde_json::to_value(pending).unwrap(),
+            serde_json::json!({ "type": "files", "files": [
+                { "path": "/x/a.pdf", "name": "a.pdf" },
+                { "path": "/x/b.pdf", "name": "b.pdf" },
+            ] })
+        );
+    }
+
+    #[test]
+    fn leer_documento_con_tope() {
+        let (root, _) = sandbox("leer");
+        let path = root.join("a.txt");
+        std::fs::write(&path, "hola").unwrap();
+        assert_eq!(read_document(&path, 4).unwrap(), b"hola");
+        assert!(read_document(&path, 3).unwrap_err().contains("demasiado grande"));
+        assert!(read_document(&root, 100).unwrap_err().contains("no es un archivo"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn nombres_de_archivo() {
+        assert_eq!(safe_file_name("../../a:b.pdf"), "a_b.pdf");
+        assert_eq!(safe_file_name(""), "documento.txt");
+        assert_eq!(percent_decode("El%20ni%C3%B1o%"), "El niño%");
+    }
 }

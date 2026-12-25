@@ -1,4 +1,8 @@
-# Copia de la API de Tauri que se genera al compilar
+# Copia de la API de Tauri que se genera al compilar (Android e iOS)
+/.tauri/
 /android/.tauri/
 /android/build/
+/ios/.build/
+/ios/.swiftpm/
+/ios/Package.resolved
 /target/

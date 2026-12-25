@@ -22,7 +22,8 @@
   var MAX_FIT_WIDTH = 900;          // ancho máximo al ajustar (px CSS)
   var MAX_RENDERED = 8;             // páginas con canvas en memoria
   var MAX_CONCURRENT = 2;           // renders simultáneos
-  var MAX_CANVAS_PIXELS = 16e6;     // límite de píxeles por canvas
+  // Límite de píxeles por canvas. iOS reparte unos cientos de MB entre todos: si se pasa, salen en blanco
+  var MAX_CANVAS_PIXELS = LV.platform && LV.platform.ios ? 6e6 : 16e6;
   var MIN_SCALE = 0.25 * CSS_UNITS;
   var MAX_SCALE = 5 * CSS_UNITS;
   var SIDE_PAD = 16;
@@ -462,7 +463,7 @@
       if (destroyed) return;
       var i = clamp(Math.round(+page) || 1, 1, numPages) - 1;
       var padTop = parseFloat(getComputedStyle(pagesEl).paddingTop) || 0;
-      var top = Math.max(0, tops[i] - Math.min(padTop, 72));
+      var top = Math.max(0, tops[i] - padTop);
       if (i === 0) top = 0;
       if (smooth && scroller.scrollTo) scroller.scrollTo({ top: top, behavior: 'smooth' });
       else scroller.scrollTop = top;
@@ -510,6 +511,33 @@
       var d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
       zoomBy(Math.exp(-clamp(d, -100, 100) * 0.0025), e.clientY - r.top, e.clientX - r.left);
     }, { passive: false });
+
+    // Pellizcar con dos dedos: zoom
+    var pinch = null;
+    function fingers(e) {
+      var a = e.touches[0], b = e.touches[1], r = scroller.getBoundingClientRect();
+      return {
+        d: Math.max(20, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
+        x: (a.clientX + b.clientX) / 2 - r.left, y: (a.clientY + b.clientY) / 2 - r.top
+      };
+    }
+    scroller.addEventListener('touchstart', function (e) {
+      if (e.touches.length === 2) pinch = { d0: fingers(e).d, s0: scale, raf: 0 };
+    }, { passive: true });
+    scroller.addEventListener('touchmove', function (e) {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      var p = pinch; // el último movimiento se aplica aunque los dedos ya se hayan levantado
+      p.at = fingers(e);
+      if (p.raf) return;
+      p.raf = requestAnimationFrame(function () {
+        p.raf = 0;
+        if (!destroyed) zoomBy(p.s0 * p.at.d / p.d0 / scale, p.at.y, p.at.x);
+      });
+    }, { passive: false });
+    ['touchend', 'touchcancel'].forEach(function (t) {
+      scroller.addEventListener(t, function (e) { if (e.touches.length < 2) pinch = null; }, { passive: true });
+    });
 
     root.addEventListener('keydown', function (e) {
       if (e.target === pageInput || e.altKey) return;

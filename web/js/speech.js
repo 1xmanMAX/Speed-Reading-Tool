@@ -690,12 +690,15 @@
     return handle;
   }
 
-  // ---------------------------------------------------------------- Voz nativa (app de Android)
-  // El WebView de Android no implementa speechSynthesis: en la app se usa el motor
-  // TextToSpeech del sistema a través del plugin propio "lv-tts".
+  // ---------------------------------------------------------------- Voz nativa (apps de Android e iOS)
+  // El WebView de Android no implementa speechSynthesis y el de iOS lo hace a medias (sin las
+  // voces mejoradas): en la app se usa el motor del sistema (TextToSpeech en Android,
+  // AVSpeechSynthesizer en iOS) a través del plugin propio "lv-tts".
 
   var tauriCore = hasWindow && window.__TAURI__ && window.__TAURI__.core;
-  var nativeTts = !!(tauriCore && /Android/i.test((hasWindow && navigator.userAgent) || ''));
+  var platform = LV.platform || {};
+  var nativeIos = !!(tauriCore && platform.iosApp);
+  var nativeTts = !!(tauriCore && platform.mobileApp);
   var nativeSeq = 0;
   var nativeCur = null;
   var nativeListening = null;
@@ -717,21 +720,48 @@
     var label = lang;
     try { label = new Intl.DisplayNames(['es'], { type: 'language' }).of(lang) || lang; } catch (e) { /* sin Intl */ }
     label = label.charAt(0).toUpperCase() + label.slice(1);
+    if (v.name) {
+      // iOS da el nombre de la voz; según la versión ya trae la calidad entre paréntesis
+      var q = v.quality || 0;
+      var name = q >= 400 ? v.name.replace(/\s*\([^)]*\)\s*$/, '') : v.name;
+      return name + (q >= 500 ? ' (premium)' : q >= 400 ? ' (mejorada)' : '') + ' · ' + label;
+    }
     var variant = String(v.id || '').replace(/^[a-z]{2,3}-[a-z]{2,3}-x-/i, '').replace(/[-_](local|network)$/i, '');
     return label + ' · ' + variant + (v.network ? ' (en línea)' : '');
+  }
+
+  // Orden en iOS (la primera es la que se usa si no se ha elegido ninguna): mejoradas y premium,
+  // la región del usuario y, al final, las voces robóticas o de broma (Eloquence, «Abuela»…).
+  function sortIosVoices(list) {
+    var region = String(navigator.language || 'es-ES').toLowerCase();
+    if (langPrefix(region) !== 'es') region = 'es-es';
+    function rank(v) {
+      var odd = /eloquence|speech\.synthesis\.voice/i.test(v.id || '');
+      var lang = String(v.lang || '').toLowerCase().replace('_', '-');
+      return (odd ? 1000 : 0) + ((v.quality || 0) >= 400 ? 0 : 100) +
+        (lang === region ? 0 : lang === 'es-es' ? 10 : 20) + ((v.quality || 0) >= 500 ? 0 : 1);
+    }
+    return list
+      .map(function (v, i) { return { v: v, i: i, r: rank(v) }; })
+      .sort(function (a, b) { return a.r - b.r || a.i - b.i; })
+      .map(function (x) { return x.v; });
   }
 
   function nativeVoices() {
     if (nativeVoiceCache) return Promise.resolve(nativeVoiceCache);
     return tauriCore.invoke('plugin:lv-tts|voices').then(function (r) {
-      nativeVoiceCache = ((r && r.voices) || []).map(function (v) {
+      var raw = (r && r.voices) || [];
+      var list = (nativeIos ? sortIosVoices(raw) : raw).map(function (v) {
         return {
           id: v.id, name: nativeVoiceName(v), lang: v.lang || '', provider: 'system',
-          // En Android las voces en línea de Google y las de calidad «muy alta» son neuronales
-          microsoft: false, natural: !!v.network || (v.quality || 0) >= 500, local: !v.network
+          // En Android las voces en línea de Google y las de calidad «muy alta» son neuronales;
+          // en iOS suenan naturales las «mejoradas» (400) y las «premium» (500)
+          microsoft: false, natural: !!v.network || (v.quality || 0) >= (nativeIos ? 400 : 500), local: !v.network
         };
       });
-      return nativeVoiceCache;
+      // Recién abierta la app el motor puede no tener aún las voces: una lista vacía no se guarda
+      nativeVoiceCache = list.length ? list : null;
+      return list;
     }).catch(function () { return []; });
   }
 
@@ -763,7 +793,7 @@
         if (ended || cancelled) return;
         if (ev === 'word') safeCall(opts.onWord, p.start || 0, Math.max(0, (p.end || 0) - (p.start || 0)));
         else if (ev === 'end') finish(opts.onEnd);
-        else if (ev === 'error') finish(opts.onError, new Error('El motor de voz del teléfono no pudo leer el texto.'));
+        else if (ev === 'error') finish(opts.onError, new Error('El motor de voz del dispositivo no pudo leer el texto.'));
       }
     };
     nativeCur = handle;
@@ -780,7 +810,7 @@
       // Si el motor nunca avisa del final, seguir igualmente
       watchdog = setTimeout(function () { finish(opts.onEnd); }, (estimateSeconds(words, cfg.rate) * 2 + 4) * 1000);
     }).catch(function (e) {
-      finish(opts.onError, new Error((e && (e.message || e)) || 'La voz no está disponible en este teléfono.'));
+      finish(opts.onError, new Error((e && (e.message || e)) || 'La voz no está disponible en este dispositivo.'));
     });
     return handle;
   }
@@ -808,7 +838,7 @@
   function stop() {
     stopCurrent();
     if (nativeTts) tauriCore.invoke('plugin:lv-tts|stop').catch(function () {});
-    if (systemSupported) { try { synth.cancel(); } catch (e) { /* ignorar */ } }
+    else if (systemSupported) { try { synth.cancel(); } catch (e) { /* ignorar */ } }
   }
 
   function test(text, opts) {
@@ -817,6 +847,8 @@
 
   LV.speech = {
     listVoices: listVoices,
+    /** Olvida la lista de voces nativas (el usuario pudo descargar otras en los ajustes del sistema) */
+    refreshVoices: function () { nativeVoiceCache = null; },
     configure: configure,
     getConfig: getConfig,
     speak: speak,
