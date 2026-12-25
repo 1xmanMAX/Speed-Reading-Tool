@@ -81,7 +81,7 @@ El `.ipa` queda en `src-tauri/gen/apple/build/`. Instálalo desde Xcode, en *Win
 | **Sin secretos** | Compila para el **simulador**, sin firma. La abre en un iPhone y un iPad simulados, prueba un enlace y un documento, y guarda capturas, registros y la `.app`; ese resultado **no se instala en un iPhone**. |
 | **Con los cuatro secretos**, a mano (*Run workflow*) o con una etiqueta `v*` | Además genera la **IPA firmada** y la **sube a TestFlight**. |
 
-Se compila con **Xcode 26**: con el SDK de iOS 27 la app perdería los enlaces `lecturaveloz://` que la arrancan, hasta que se actualice `tao` (parte de Tauri).
+Se compila con **Xcode 26**: el SDK de iOS 27 cambia el arranque de las apps («escenas») y aún no se ha probado con esta.
 
 Secretos, en *Settings → Secrets and variables → Actions*:
 

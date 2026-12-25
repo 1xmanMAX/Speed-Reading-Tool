@@ -678,8 +678,8 @@ fn quick_read_ready<R: Runtime>(app: AppHandle<R>, state: tauri::State<'_, Quick
     };
     #[cfg(target_os = "ios")]
     let item = item.or_else(|| {
-        // Lo que quedó en el buzón sin leer: tao no entrega la URL con la que se arrancó la
-        // app si iOS usa «escenas» (obligatorias con el SDK de iOS 27), pero la copia está.
+        // Lo que quedó en el buzón sin leer (p. ej. si la app se cerró antes de importarlo o si
+        // el sistema no llegó a entregar la URL): la copia sigue ahí.
         let inbox = app_inbox(&app);
         let mut allowed = app.state::<PixpinState>().inner().allowed.lock().unwrap();
         let files = authorize_files(&mut allowed, inbox_files(&inbox), &inbox);

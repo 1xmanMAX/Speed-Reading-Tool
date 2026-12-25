@@ -50,8 +50,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Con el SDK de iOS 27 el sistema obliga a usar «escenas» y tao 0.37 pierde el enlace con el
-      # que se arranca la app. Mientras tanto, el Xcode 26 más nuevo del ejecutor.
+      # Con el SDK de iOS 27 el sistema obliga a usar «escenas», que aún no se han probado con esta
+      # app. Mientras tanto, el Xcode 26 más nuevo del ejecutor.
       - name: Elegir Xcode 26
         run: &xcode |
           actual=$(xcodebuild -version | sed -n 's/^Xcode \([0-9]*\).*/\1/p')

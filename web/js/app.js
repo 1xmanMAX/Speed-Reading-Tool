@@ -2004,7 +2004,7 @@
             if (cur.zone === 'center') {
                 if (!isFullGesture() && !cur.forced) return; // en modos de página el toque sirve para elegir palabra
                 toggle();
-                ripple(e.clientX, e.clientY, state.playing ? '▶' : '❚❚');
+                ripple(e.clientX, e.clientY, state.playing ? '▶\uFE0E' : '❚❚');
                 return;
             }
             const now = performance.now();
@@ -2023,7 +2023,7 @@
                 lastTap = null;
                 if (!isFullGesture() && !cur.forced) return;
                 toggle();
-                ripple(x, y, state.playing ? '▶' : '❚❚');
+                ripple(x, y, state.playing ? '▶\uFE0E' : '❚❚');
             }, 320);
         };
 
@@ -2469,7 +2469,7 @@
             clearTimeout(clickTimer);
             clickTimer = setTimeout(() => {
                 toggle();
-                miniOsd(state.playing ? '▶ ' + speedText() : '❚❚ Pausa', 700);
+                miniOsd(state.playing ? '▶\uFE0E ' + speedText() : '❚❚ Pausa', 700);
             }, 220);
         });
         mini.addEventListener('dblclick', () => {
@@ -3162,7 +3162,7 @@
         }
         const osd = (t) => { if (state.mini) miniOsd(t); };
         switch (cmd) {
-            case 'toggle': toggle(); osd(state.playing ? '▶ ' + speedText() : '❚❚ Pausa'); break;
+            case 'toggle': toggle(); osd(state.playing ? '▶\uFE0E ' + speedText() : '❚❚ Pausa'); break;
             case 'faster': changeWpm(25); osd(speedText()); break;
             case 'slower': changeWpm(-25); osd(speedText()); break;
             case 'next': stepSentence(1); break;

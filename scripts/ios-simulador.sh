@@ -4,7 +4,7 @@
 #   scripts/ios-simulador.sh "ruta/Lectura Veloz.app" iPhone|iPad carpeta-de-salida
 #
 # Arranca la app, le abre un enlace lecturaveloz:// (con la app abierta y cerrada) y le deja un
-# documento en el buzón, como hace «Abrir en». Falla si el proceso muere o si no recoge el
+# documento en el buzón, como hace «Abrir en». Falla si el proceso muere, si pierde un enlace o si no recoge el
 # documento. Guarda capturas y registros.
 set -euo pipefail
 
@@ -64,9 +64,9 @@ captura 1-inicio
 xcrun simctl openurl "$UDID" 'lecturaveloz://read?text=Prueba%20de%20lectura%20veloz%3A%20el%20ni%C3%B1o%20ley%C3%B3%20cien%20p%C3%A1ginas.'
 for _ in $(seq 5); do sleep 2; viva "al abrir un enlace"; done
 captura 2-enlace
-[ "$(enlaces)" -gt 0 ] || echo "::warning::$TIPO: el enlace no ha llegado a la app; mira la captura 2-enlace."
+[ "$(enlaces)" -gt 0 ] || { echo "::error::$TIPO: el enlace no ha llegado a la app; mira la captura 2-enlace."; exit 1; }
 
-# Con la app cerrada. Con el SDK de iOS 27 tao 0.37 pierde este enlace.
+# Con la app cerrada. Hace falta tao 0.38 (Tauri 2.13) o posterior: antes se perdía.
 xcrun simctl terminate "$UDID" "$ID" || true
 sleep 2
 ANTES=$(enlaces)
@@ -75,7 +75,7 @@ sleep 15
 captura 3-enlace-en-frio
 grep -q "$ID" <<< "$(xcrun simctl spawn "$UDID" launchctl list)" \
   || { echo "::error::$TIPO: la app no sigue abierta tras arrancar desde un enlace."; exit 1; }
-[ "$(enlaces)" -gt "$ANTES" ] || echo "::warning::$TIPO: se ha perdido el enlace con el que se abrió la app; mira la captura 3-enlace-en-frio."
+[ "$(enlaces)" -gt "$ANTES" ] || { echo "::error::$TIPO: se ha perdido el enlace con el que se abrió la app; mira la captura 3-enlace-en-frio."; exit 1; }
 
 # Un documento en el buzón: la web lo pide, Rust lo lee y borra la copia
 xcrun simctl terminate "$UDID" "$ID" || true
